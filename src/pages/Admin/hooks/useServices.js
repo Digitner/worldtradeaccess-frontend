@@ -42,7 +42,7 @@ function useServices() {
       if (q) url += `&q=${encodeURIComponent(q)}`;
       const res = await APIRequest.request("GET", url, "");
       const d = res?.data;
-      if (d?.responseCode === 100) return { users: d.users || [], pagination: d.pagination || { total: 0, page: 1, pages: 1 } };
+      if (d?.responseCode === 100) return { users: d.users || [], pagination: d.pagination || { total: 0, page: 1, pages: 1 }, diagnostics: d.diagnostics };
       toast("Error", d?.message || "Could not load activity.", false);
     } catch { toast("Error", "Could not load activity.", false); }
     return { users: [], pagination: { total: 0, page: 1, pages: 1 } };
@@ -240,7 +240,7 @@ function useServices() {
   }
   async function getDataRoomDocs(fundingId) {
     try {
-      const res = await APIRequest.request("GET", `${ConfigAPIURL.funding}/${fundingId}/documents`, "");
+      const res = await APIRequest.request("GET", `${ConfigAPIURL.adminFunding}/${fundingId}/documents`, "");
       const d = res?.data;
       if (d?.responseCode === 100) return d.documents || d.result || [];
     } catch {}
@@ -268,8 +268,8 @@ function useServices() {
     try { const res = await APIRequest.request("GET", ConfigAPIURL.adminPartners, ""); const d = res?.data; if (d?.responseCode === 100) return d.partners || d.result || []; } catch {}
     return [];
   }
-  async function createPartner(body) {
-    try { const res = await APIRequest.request("POST", ConfigAPIURL.adminPartners, JSON.stringify(body)); const d = res?.data; if (d?.responseCode === 100) { toast("Partner added", ""); return d.partner || true; } toast("Error", d?.message || "Could not create.", false); } catch { toast("Error", "Could not create.", false); }
+  async function createPartner(body, quiet) {
+    try { const res = await APIRequest.request("POST", ConfigAPIURL.adminPartners, JSON.stringify(body)); const d = res?.data; if (d?.responseCode === 100) { if (!quiet) toast("Partner added", ""); return d.partner || true; } toast("Error", d?.message || "Could not create.", false); } catch { toast("Error", "Could not create.", false); }
     return null;
   }
   async function updatePartner(id, body) {
@@ -286,8 +286,8 @@ function useServices() {
     try { const res = await APIRequest.request("GET", ConfigAPIURL.adminTestimonials, ""); const d = res?.data; if (d?.responseCode === 100) return d.testimonials || d.result || []; } catch {}
     return [];
   }
-  async function createTestimonial(body) {
-    try { const res = await APIRequest.request("POST", ConfigAPIURL.adminTestimonials, JSON.stringify(body)); const d = res?.data; if (d?.responseCode === 100) { toast("Testimonial added", ""); return d.testimonial || true; } toast("Error", d?.message || "Could not create.", false); } catch { toast("Error", "Could not create.", false); }
+  async function createTestimonial(body, quiet) {
+    try { const res = await APIRequest.request("POST", ConfigAPIURL.adminTestimonials, JSON.stringify(body)); const d = res?.data; if (d?.responseCode === 100) { if (!quiet) toast("Testimonial added", ""); return d.testimonial || true; } toast("Error", d?.message || "Could not create.", false); } catch { toast("Error", "Could not create.", false); }
     return null;
   }
   async function updateTestimonial(id, body) {
@@ -304,8 +304,8 @@ function useServices() {
     try { const res = await APIRequest.request("GET", ConfigAPIURL.adminTrending, ""); const d = res?.data; if (d?.responseCode === 100) return d.keywords || d.result || []; } catch {}
     return [];
   }
-  async function createTrending(body) {
-    try { const res = await APIRequest.request("POST", ConfigAPIURL.adminTrending, JSON.stringify(body)); const d = res?.data; if (d?.responseCode === 100) { toast("Keyword added", ""); return d.keyword || true; } toast("Error", d?.message || "Could not create.", false); } catch { toast("Error", "Could not create.", false); }
+  async function createTrending(body, quiet) {
+    try { const res = await APIRequest.request("POST", ConfigAPIURL.adminTrending, JSON.stringify(body)); const d = res?.data; if (d?.responseCode === 100) { if (!quiet) toast("Keyword added", ""); return d.keyword || true; } toast("Error", d?.message || "Could not create.", false); } catch { toast("Error", "Could not create.", false); }
     return null;
   }
   async function updateTrending(id, body) {
@@ -341,6 +341,26 @@ function useServices() {
     return false;
   }
 
+  // ── Membership requests ───────────────────────────────────────────────
+  async function getMembershipRequests(status = "pending") {
+    try {
+      const res = await APIRequest.request("GET", `${ConfigAPIURL.adminMembershipRequests}?status=${encodeURIComponent(status)}`, "");
+      const d = res?.data;
+      if (d?.responseCode === 100) return { requests: d.requests || [], pending: d.pending || 0 };
+      toast("Error", d?.message || "Could not load membership requests.", false);
+    } catch { toast("Error", "Could not load membership requests.", false); }
+    return null;
+  }
+  async function decideMembership(memberId, action, reason) {
+    try {
+      const res = await APIRequest.request("PATCH", `${ConfigAPIURL.adminMembershipRequests}/${memberId}`, JSON.stringify({ action, reason }));
+      const d = res?.data;
+      if (d?.responseCode === 100) { toast(action === "approve" ? "Membership approved" : "Request rejected", "The member has been notified."); return true; }
+      toast("Error", d?.message || "Could not save the decision.", false);
+    } catch { toast("Error", "Could not save the decision.", false); }
+    return false;
+  }
+
   // ── Users ─────────────────────────────────────────────────────────────
   async function updateUserRole(id, role) {
     try {
@@ -365,8 +385,10 @@ function useServices() {
   }
   async function deleteSubscription(id) {
     try {
-      await APIRequest.request("DELETE", `${ConfigAPIURL.adminSubscriptions}/${id}`, "");
-      toast("Removed", "Subscription removed."); return true;
+      const res = await APIRequest.request("DELETE", `${ConfigAPIURL.adminSubscriptions}/${id}`, "");
+      const d = res?.data;
+      if (d?.responseCode === 100) { toast("Removed", "Subscriber removed."); return true; }
+      toast("Error", d?.message || "Could not remove.", false);
     } catch { toast("Error", "Could not remove.", false); }
     return false;
   }
@@ -382,6 +404,15 @@ function useServices() {
     } catch {}
     return [];
   }
+  async function replyContact(id, message) {
+    try {
+      const res = await APIRequest.request("POST", `${ConfigAPIURL.adminContact}/${id}/reply`, JSON.stringify({ message }));
+      const d = res?.data;
+      if (d?.responseCode === 100) return d;
+      toast("Error", d?.message || "Could not send the reply.", false);
+    } catch { toast("Error", "Could not send the reply.", false); }
+    return null;
+  }
   async function updateContactStatus(id, status) {
     try {
       const res = await APIRequest.request("PATCH", `${ConfigAPIURL.adminContact}/${id}`, JSON.stringify({ status }));
@@ -392,7 +423,7 @@ function useServices() {
     return false;
   }
 
-  return { getSubmissions, getUsers, getUserActivitySummary, getUserActivity, updateUserRole, exportSubmissionsCSV, uploadImage, getNews, createNews, updateNews, deleteNews, getAdRequests, updateAdRequestStatus, getAdProducts, createAdProduct, updateAdProduct, deleteAdProduct, getAdminDeals, updateDealStage, getAdminFunding, updateFundingStatus, getDataRoomDocs, addDataRoomDoc, deleteDataRoomDoc, getPartners, createPartner, updatePartner, deletePartner, getTestimonials, createTestimonial, updateTestimonial, deleteTestimonial, getTrending, createTrending, updateTrending, deleteTrending, getMembers, updateMember, getSubscriptions, deleteSubscription, getContactMessages, updateContactStatus };
+  return { getSubmissions, getUsers, getUserActivitySummary, getUserActivity, updateUserRole, exportSubmissionsCSV, uploadImage, getNews, createNews, updateNews, deleteNews, getAdRequests, updateAdRequestStatus, getAdProducts, createAdProduct, updateAdProduct, deleteAdProduct, getAdminDeals, updateDealStage, getAdminFunding, updateFundingStatus, getDataRoomDocs, addDataRoomDoc, deleteDataRoomDoc, getPartners, createPartner, updatePartner, deletePartner, getTestimonials, createTestimonial, updateTestimonial, deleteTestimonial, getTrending, createTrending, updateTrending, deleteTrending, getMembers, updateMember, getMembershipRequests, decideMembership, getSubscriptions, deleteSubscription, getContactMessages, updateContactStatus, replyContact };
 }
 
 export default useServices;

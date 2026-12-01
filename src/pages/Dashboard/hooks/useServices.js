@@ -1,6 +1,7 @@
 ﻿import APIRequest from "../../../utils/APIRequest.js";
 import ConfigAPIURL from "../../../config/ConfigAPIURL.js";
 import LocalStorage from "../../../config/LocalStorage.js";
+import { toast } from "../../../components/Toasts/toast.js";
 
 /**
  * Service hook: returns the API wrappers this page uses. Each resolves to data (or null on failure) and shows its own error toast.
@@ -46,6 +47,42 @@ function useServices() {
       return [];
     }
   };
+
+  const getReceivedIntros = async () => {
+    try {
+      const response = await APIRequest.request("GET", ConfigAPIURL.myIntrosReceived, "");
+      const d = response?.data;
+      if (d?.responseCode === 100) return d.intros || [];
+      return [];
+    } catch {
+      return [];
+    }
+  };
+
+  const respondIntro = async (id, action) => {
+    try {
+      const response = await APIRequest.request("PATCH", `${ConfigAPIURL.myIntros}/${id}/respond`, JSON.stringify({ action }));
+      return response?.data?.responseCode === 100;
+    } catch {
+      return false;
+    }
+  };
+
+  const dealCall = async (method, url, body) => {
+    try {
+      const response = await APIRequest.request(method, url, body);
+      const d = response?.data;
+      if (d?.responseCode === 100) return { ok: true, response: d.response, stage: d.deal?.stage };
+      const already = /already (accepted|declined)/.exec(d?.message || "");
+      return { ok: false, message: d?.message, already: already ? already[1] : null };
+    } catch {
+      return { ok: false };
+    }
+  };
+
+  const respondDeal = (id, action) => dealCall("POST", `${ConfigAPIURL.deals}/${id}/respond`, JSON.stringify({ action }));
+  const advanceDeal = (id, toStage) => dealCall("POST", `${ConfigAPIURL.deals}/${id}/advance`, JSON.stringify({ to_stage: toStage }));
+  const withdrawInterest = (listingId) => dealCall("DELETE", `${ConfigAPIURL.funding}/${listingId}/interest`, "");
 
   const getMyFunding = async () => {
     try {
@@ -105,7 +142,20 @@ function useServices() {
     }
   };
 
-  return { getDashboard, getMe, getMyIntros, getMyFunding, getMyDeals, getInboundDeals, getOpportunities, getRecentlyViewed };
+  const changePassword = async ({ current_password, new_password }) => {
+    try {
+      const response = await APIRequest.request("PUT", ConfigAPIURL.myPassword, JSON.stringify({ current_password, new_password }));
+      const d = response?.data;
+      if (d?.responseCode === 100) return true;
+      toast("Error", d?.message || "Could not update password.", false);
+      return false;
+    } catch {
+      toast("Error", "Unable to update password. Please try again.", false);
+      return false;
+    }
+  };
+
+  return { changePassword, getDashboard, getMe, getMyIntros, getReceivedIntros, respondIntro, respondDeal, advanceDeal, withdrawInterest, getMyFunding, getMyDeals, getInboundDeals, getOpportunities, getRecentlyViewed };
 }
 
 export default useServices;

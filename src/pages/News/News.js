@@ -3,7 +3,7 @@ import { toast } from '../../components/Toasts/toast.js';
 import { NEWS_TOPICS } from '../../constant/news.js';
 import { decorateForm, validators, FIELD_KIND } from '../../utils/fields.js';
 import useServices from './hooks/useServices.js';
-import { $, $$, esc, ico, img, imgTag, isEmail } from '../../utils/helpers.js';
+import { $, $$, esc, ico, img, imgTag, isEmail, fmtDate } from '../../utils/helpers.js';
 import { state } from '../../utils/state.js';
 import { PILLAR_IMG } from '../../constant/pillars.js';
 
@@ -40,7 +40,7 @@ export async function viewNews(app) {
   const mainEl = document.getElementById("newsMain");
   if (mainEl) {
     if (articles.length) {
-      mainEl.innerHTML = articles.map(n => `<article class="news-item"><div class="ph">${imgTag(n.image_url ? n.image_url : (img(PILLAR_IMG.Trade) || ""), "")}</div><div class="b"><div class="news-meta"><span class="tag">${ico("news")}${esc(n.category || n.cat || "News")}</span><span style="display:inline-flex;gap:5px;align-items:center">${ico("calendar")}${esc(n.published_date || n.date || "")}</span></div><h3>${esc(n.title)}</h3><p class="muted" style="margin:0;font-size:14.5px">${esc(n.excerpt || "")}</p><div class="news-body" id="nb_${n._id || n.id}" hidden>${esc(n.body || n.content || "")}</div><button class="btn btn-sm btn-ghost" style="margin-top:10px;padding-left:0" aria-expanded="false" aria-controls="nb_${n._id || n.id}" onclick="toggleNews('${esc(n._id || n.id)}',this)">Read more</button></div></article>`).join("");
+      mainEl.innerHTML = articles.map(n => `<article class="news-item"><div class="ph">${imgTag(n.image_url ? n.image_url : (img(PILLAR_IMG.Trade) || ""), "")}</div><div class="b"><div class="news-meta"><span class="tag">${ico("news")}${esc(n.category || n.cat || "News")}</span><span style="display:inline-flex;gap:5px;align-items:center">${ico("calendar")}${esc(n.published_date || n.date || (n.published_at ? fmtDate(n.published_at).split(",")[0] : ""))}</span></div><h3>${esc(n.title)}</h3><p class="muted" style="margin:0;font-size:14.5px">${esc(n.excerpt || "")}</p><div class="news-body" id="nb_${n._id || n.id}" hidden>${esc(n.body || n.content || "").replace(/\n+/g, "<br><br>")}</div>${(n.body || n.content) ? `<button class="news-more" aria-expanded="false" aria-controls="nb_${n._id || n.id}" onclick="toggleNews('${esc(n._id || n.id)}',this)"><span>Read more</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>` : ""}</div></article>`).join("");
     } else {
       mainEl.innerHTML = `<div class="empty">No news articles yet. Check back soon.</div>`;
     }
@@ -74,6 +74,7 @@ export function toggleNews(id, btn) {
   const el = document.getElementById("nb_" + id);
   if (!el) return;
   el.hidden = !el.hidden;
-  btn.textContent = el.hidden ? "Read more" : "Show less";
+  const t = btn.querySelector("span"); if (t) t.textContent = el.hidden ? "Read more" : "Show less";
+  btn.classList.toggle("open", !el.hidden);
   btn.setAttribute("aria-expanded", String(!el.hidden));
 }

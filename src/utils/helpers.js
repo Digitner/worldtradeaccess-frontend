@@ -26,6 +26,26 @@ export function esc(s){return (s==null?"":String(s)).replace(/[&<>"']/g,c=>({"&"
  * Escape text, then turn **x** into <b>x</b>.
  * @param {string} s value
  */
+/**
+ * Turn company names inside an answer into links to their listing. `list` holds {id, name}; the first mention of
+ * each name is linked. Text is escaped first, so a name cannot inject markup.
+ * @param {string} text answer text (may contain **bold**)
+ * @param {{id: string, name: string}[]} list members that may be named
+ * @returns {string} safe HTML
+ */
+export function linkNames(text,list){
+  let html=bold(text);
+  const seen=new Set();
+  const items=(list||[]).filter(x=>x&&x.id&&x.name&&!seen.has(x.id)&&seen.add(x.id)).sort((a,b)=>b.name.length-a.name.length);
+  const stash=[];
+  items.forEach(({id,name})=>{
+    const e=esc(name).replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const re=new RegExp("(^|[^\\w>])("+e+")(?![\\w])");
+    html=html.replace(re,(m,pre,nm)=>{stash.push(`<a class="alink" href="#/member/${encodeURIComponent(id)}" title="Open ${esc(name)}'s listing">${nm}</a>`);return pre+"\u0000"+(stash.length-1)+"\u0000";});
+  });
+  return html.replace(/\u0000(\d+)\u0000/g,(m,i)=>stash[Number(i)]);
+}
+
 export function bold(s){return esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");}
 
 /**
@@ -75,16 +95,24 @@ export function photo(m){return (m&&m.cover_url)||(m&&m.image_url)||img(m&&m.img
 export function imgTag(src,alt,cls){return src?`<img ${cls?`class="${cls}"`:""} src="${esc(src)}" alt="${esc(alt||"")}" loading="lazy">`:"";}
 
 /**
- * Date and time like "20 Nov 2026, 15:42".
- * @param {number} ts timestamp (ms)
+ * Milliseconds for a timestamp given in seconds (the API's createdAt), milliseconds or as a date string.
+ * @param {number|string} ts timestamp
+ * @returns {number} ms since 1970
  */
-export function fmtDate(ts){try{return new Date(ts).toLocaleString("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});}catch(e){return "";}}
+export function toMs(ts){if(typeof ts==="number"||/^\d+$/.test(String(ts||""))){const n=Number(ts);return n<1e11?n*1000:n;}return new Date(ts).getTime();}
+
+/**
+ * Date and time like "20 Nov 2026, 15:42". Accepts seconds (the API's createdAt), milliseconds or an ISO string.
+ * @param {number|string} ts timestamp
+ */
+export function fmtDate(ts){try{return new Date(toMs(ts)).toLocaleString("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});}catch(e){return "";}}
 
 /**
  * Short date like "20 Nov".
  * @param {number} ts timestamp (ms)
  */
-export function fmtShort(ts){try{return new Date(ts).toLocaleDateString("en-GB",{day:"numeric",month:"short"});}catch(e){return "";}}
+export function fmtShort(ts){try{return new Date(toMs(ts)).toLocaleDateString("en-GB",{day:"numeric",month:"short"});}catch(e){return "";}}
 
 /** @param {string} v @returns {boolean} true when v looks like name@host.tld */
 export function isEmail(v){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);}
+

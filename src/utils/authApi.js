@@ -18,8 +18,10 @@ import { setSessionExpiry } from "./session.js";
 async function post(url, body) {
   try {
     const r = await APIRequest.request("POST", url, JSON.stringify(body));
-    const d = r?.data && typeof r.data === "object" ? r.data : {};
-    return { ok: d.responseCode === 100, d };
+    if (r?.data && typeof r.data === "object") return { ok: r.data.responseCode === 100, d: r.data };
+    // No usable body: a dropped connection, or the server answered with an error string ({data: "reason"}).
+    const reason = typeof r?.data === "string" && r.data ? r.data : r?.returncode === 0 ? "Network error. Please try again." : "";
+    return { ok: false, d: reason ? { message: reason } : {} };
   } catch {
     return { ok: false, d: { message: "Network error. Please try again." } };
   }
@@ -58,7 +60,7 @@ export async function registerVerifyOtp(email, otp) {
  */
 export async function registerComplete(profile) {
   const { ok, d } = await post(ConfigAPIURL.registerComplete, { ...profile, device_id: getDeviceId() });
-  if (ok) return { ok, user: storeSession(d) };
+  if (ok) return { ok, user: storeSession(d), message: d.message, membership: d.membership || null };
   return { ok, message: d.message, duplicate: Array.isArray(d.duplicate_fields) ? d.duplicate_fields : undefined };
 }
 

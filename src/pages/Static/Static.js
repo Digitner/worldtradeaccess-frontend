@@ -7,7 +7,10 @@ import { mktCardHTML } from '../../components/MarketCard/MarketCard.js';
 import { audPanel, closerHTML, countryGo, faqToggle, filmHTML, forTabs, pageHead, pillarGo } from '../../components/Page/Page.js';
 import { NOTICE_VERSION, consentOf, consentState, currentUser, noticeHTML, userCompany, userLabel } from '../../utils/activity.js';
 import { esc, fmtShort, img, imgTag } from '../../utils/helpers.js';
+import { moveInd } from '../../utils/fx.js';
+import { logActivity, pageTitle } from '../../utils/activity.js';
 import useServices from '../Directory/hooks/useServices.js';
+import { curHash } from '../../utils/nav.js';
 
 const _svc = useServices();
 
@@ -34,18 +37,39 @@ export function viewHow(app){
   ${closerHTML()}`;
 }
 /**
+ * "Who you could meet" block for an audience page.
+ * @param {object[]} pool members
+ * @returns {string}
+ */
+function audPoolHTML(pool){
+  return pool.length?`<div class="wrap"><div class="section-h"><h2 class="rvh">Who you could meet</h2><button class="linkish" onclick="go('#/directory')">See all members</button></div>${carousel(pool.map(mktCardHTML).join(""),false,"Members you could meet")}</div>`:"";
+}
+/**
  * Render the for page into the app container.
  * @param {HTMLElement} app mount node (#app)
  * @param {string} arg route argument
  */
-export async function viewFor(app,arg){
+export async function viewFor(app,arg,swap){
   const i=AUD.findIndex(a=>a.k===arg);
   if(i<0){app.innerHTML=`${pageHead("Who it's for","Built around what you want to do.","Choose the page that fits your business.")}
     <section><div class="wrap"><div class="sitemap for-grid">${AUD.map(a=>`<a class="smap spot" href="#/for/${a.k}"><span class="im">${imgTag(img(a.img),"")}</span><b>${FOR_T[a.k]}</b><small>${a.h}</small></a>`).join("")}</div></div></section>${closerHTML()}`;return;}
   const a=AUD[i],pool=(await loadMembers()).filter(m=>COMPAT[a.k]&&COMPAT[a.k].includes(m.type)).slice(0,10);
+  if(swap&&app.querySelector("#audPanel")){
+    const pop=el=>{if(!el)return;el.classList.remove("aud-swap");void el.offsetWidth;el.classList.add("aud-swap");};
+    const h=app.querySelector(".page-h"),sub=app.querySelector(".page-sub");
+    if(h){h.textContent=FOR_T[a.k];pop(h);}
+    if(sub){sub.removeAttribute("data-split");sub.textContent=a.h+".";pop(sub);}
+    app.querySelectorAll("#audTabs a").forEach(t=>{const on=t.getAttribute("href")==="#/for/"+a.k;t.classList.toggle("cur",on);if(on)t.setAttribute("aria-current","page");else t.removeAttribute("aria-current");});
+    moveInd(app.querySelector("#audTabs .cur"));
+    const panel=app.querySelector("#audPanel");panel.innerHTML=audPanel(i);pop(panel);
+    const pl=app.querySelector("#audPool");
+    if(pl){pl.innerHTML=audPoolHTML(pool);pl.style.display=pool.length?"":"none";if(pool.length)pop(pl);}
+    logActivity("Page","Opened "+pageTitle(curHash()));
+    return true;
+  }
   app.innerHTML=`${pageHead("Who it's for",FOR_T[a.k],a.h+".")}
   <section class="aud"><svg class="lanes" viewBox="0 0 1200 500" preserveAspectRatio="none" aria-hidden="true"><path d="M-20 420 C 240 120, 480 460, 760 180 S 1120 90, 1230 240"/><path d="M-20 90 C 300 300, 520 40, 820 300 S 1100 440, 1230 360"/></svg><div class="wrap">${forTabs(a.k)}<div id="audPanel">${audPanel(i)}</div></div></section>
-  ${pool.length?`<section><div class="wrap"><div class="section-h"><h2 class="rvh">Who you could meet</h2><button class="linkish" onclick="go('#/directory')">See all members</button></div>${carousel(pool.map(mktCardHTML).join(""),false,"Members you could meet")}</div></section>`:""}
+  <section id="audPool"${pool.length?"":' style="display:none"'}>${audPoolHTML(pool)}</section>
   ${closerHTML()}`;
 }
 /**
@@ -77,12 +101,27 @@ export function viewNetwork(app){
  * @param {HTMLElement} app mount node (#app)
  */
 export function viewMembership(app){
-  app.innerHTML=`${pageHead("Membership","Choose how you join.","Start with a free open listing, or join as a member for verified matching.")}
-  <section><div class="wrap"><div class="tiers">
-    <div class="tier pri"><h3>BACC member</h3><p>Full membership of the BRICS-ASEAN Chamber of Commerce.</p><ul><li>Your business listing</li><li>AI matching</li><li>Verified matching</li><li>Priority placement</li></ul><button class="btn btn-primary" onclick="go('#/register')">Join as a BACC member</button></div>
-    <div class="tier"><h3>BAICT&amp;E member</h3><p>Membership through the Independent Commission for Trade &amp; Economy.</p><ul><li>Your business listing</li><li>AI matching</li><li>Verified matching</li><li>Priority placement</li></ul><button class="btn" onclick="go('#/register')">Join as a BAICT&amp;E member</button></div>
-    <div class="tier"><h3>Open listing</h3><p>A free public listing for any business that wants to be found.</p><ul><li>Your business listing</li><li>AI matching</li></ul><button class="btn" onclick="go('#/register')">Create a free listing</button></div>
-  </div></div></section>`;
+  const U=currentUser();
+  const cur=U?String(U.tier||U.membership_type||"").toLowerCase():"";
+  const pend=U&&U.tier_request&&U.tier_request.status==="pending"?U.tier_request.requested_tier:null;
+  const plans=[
+    ["bacc","BACC member","Full membership of the BRICS-ASEAN Chamber of Commerce.",["Your business listing","AI matching","Verified matching","Priority placement"],"Join as a BACC member","btn btn-primary"],
+    ["baicte","BAICT&amp;E member","Membership through the Independent Commission for Trade &amp; Economy.",["Your business listing","AI matching","Verified matching","Priority placement"],"Join as a BAICT&amp;E member","btn"],
+    ["open","Open listing","A free public listing for any business that wants to be found.",["Your business listing","AI matching"],"Create a free listing","btn"],
+  ];
+  const card=([k,h,p,li,cta,cls],i)=>{
+    const mine=!!U&&k===cur;
+    const btn=!U?`<button class="${cls}" onclick="go('#/register')">${cta}</button>`
+      :mine?`<button class="btn" disabled aria-disabled="true">Your current plan</button>`
+      :pend===k?`<button class="btn" disabled aria-disabled="true">Request pending approval</button>`
+      :`<button class="btn" onclick="go('#/edit')">${k==="open"?"Switch to Open listing":"Request this plan"}</button>`;
+    return `<div class="tier${i===0&&!U?" pri":""}${mine?" cur":""}">${mine?`<span class="tag green" style="align-self:flex-start;margin-bottom:10px">Your plan</span>`:pend===k?`<span class="tag" style="align-self:flex-start;margin-bottom:10px">Pending approval</span>`:""}<h3>${h}</h3><p>${p}</p><ul>${li.map(x=>`<li>${x}</li>`).join("")}</ul>${btn}</div>`;
+  };
+  const known=!!U&&!!TIERS[cur];
+  const head=U?pageHead("Membership","Your membership.",known?`You are on the ${esc(TIERS[cur].t)} plan.${pend?` Your ${esc(TIERS[pend].t)} request is waiting for admin approval.`:" BACC and BAICT&amp;E plans are approved by the chamber after you request them."}`:"BACC and BAICT&amp;E plans are approved by the chamber after you request them.")
+    :pageHead("Membership","Choose how you join.","Start with a free open listing, or join as a member for verified matching.");
+  app.innerHTML=`${head}
+  <section><div class="wrap"><div class="tiers">${plans.map(card).join("")}</div></div></section>`;
 }
 /**
  * Render the faq page into the app container.

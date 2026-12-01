@@ -8,6 +8,8 @@ import useServices from './hooks/useServices.js';
 import { $, esc, fmtShort, ico, img, imgTag, initialsOf, photo } from '../../utils/helpers.js';
 import { go } from '../../utils/router.js';
 import { state } from '../../utils/state.js';
+import { createCircularGallery } from '../../utils/circularGallery.js';
+import { openLightbox, closeLightbox } from '../../utils/lightbox.js';
 
 const _svc = useServices();
 
@@ -165,27 +167,24 @@ export async function viewMember(app, id) {
   const heroImg = realHero || photo(member) || "";
   const gal = [...new Set(member.gallery.filter(Boolean))];
   _galImages = gal;
+  _galName = member.name || "";
 
   const initials = initialsOf(member.name);
   const tierInfo = member.tier && TIERS[member.tier] ? TIERS[member.tier] : null;
 
   app.innerHTML = `
-  <section style="padding-top:14px;padding-bottom:60px">
+  <section class="member-top" style="padding-top:0;padding-bottom:60px">
 
     <!-- Back nav -->
-    <div class="wrap" style="padding-top:16px;padding-bottom:0">
+    <div class="wrap" style="padding-top:12px;padding-bottom:0">
       <button class="backlink" onclick="history.length>1?history.back():go('#/directory')">${ico("back")} Back to directory</button>
     </div>
 
-    <!-- Cover hero: a rounded banner inside the page width. An uploaded cover is shown whole (contained, on a
-         blurred copy of itself) so logos and portraits are never cut off; the stock sector photo fills it. -->
+    <!-- Cover hero: a clear banner at a fixed 3:1 shape (taller on phones). The picture fills it edge to edge, no blur. -->
     <div class="wrap" style="padding-top:0;padding-bottom:0">
-      <div style="position:relative;height:clamp(240px,38vh,460px);border-radius:16px;overflow:hidden;margin-top:8px;background:var(--surface-2)">
+      <div class="cover-banner">
         ${heroImg
-          ? (realHero
-            ? `<img src="${esc(heroImg)}" alt="" aria-hidden="true" style="position:absolute;inset:-20px;width:calc(100% + 40px);height:calc(100% + 40px);object-fit:cover;filter:blur(22px) saturate(1.1);opacity:.55">
-               <img src="${esc(heroImg)}" alt="${esc(member.name)}" style="position:relative;width:100%;height:100%;object-fit:contain;cursor:pointer" onclick="openVideo('${esc(member.name)}','${esc(heroImg)}')">`
-            : `<img src="${esc(heroImg)}" alt="" style="width:100%;height:100%;object-fit:cover">`)
+          ? `<img src="${esc(heroImg)}" alt="${esc(realHero ? member.name : "")}" ${realHero ? `style="cursor:pointer" onclick="openVideo('${esc(member.name)}','${esc(heroImg)}')"` : ""}>`
           : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;opacity:.06;font-size:120px">${ico("building")}</div>`}
         ${realHero ? `<button class="play" onclick="openVideo('${esc(member.name)}','${esc(heroImg)}')" aria-label="View cover of ${esc(member.name)}" style="position:absolute;right:14px;bottom:14px"><span class="pb">${ico("play")}</span></button>` : ""}
       </div>
@@ -254,16 +253,15 @@ export async function viewMember(app, id) {
           <!-- About the business: extracted from the member's own domain -->
           ${aboutBusinessHTML(member)}
 
-          <!-- Gallery -->
+          <!-- Gallery: curved, draggable strip; a plain grid if the browser cannot draw it -->
           ${gal.length ? `
           <div style="background:var(--surface-2,var(--surface));border:1px solid var(--line);border-radius:14px;padding:22px 24px">
-            <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.5;margin-bottom:14px;display:flex;gap:6px;align-items:center">${ico("image")} Gallery</div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px">
-              ${gal.map((g, i) => `
-                <button onclick="openGallery(${i})" aria-label="View image ${i+1}" style="padding:0;border:none;border-radius:10px;overflow:hidden;aspect-ratio:4/3;cursor:pointer;background:var(--surface)">
-                  <img src="${esc(g)}" alt="" style="width:100%;height:100%;object-fit:cover;transition:transform .2s" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">
-                </button>`).join("")}
+            <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.5;margin-bottom:6px;display:flex;gap:6px;align-items:center">${ico("image")} Gallery</div>
+            <div class="cg-wrap">
+              <div class="cg" id="cgBox" tabindex="0" role="region" aria-label="Gallery, ${gal.length} image${gal.length === 1 ? "" : "s"}. Drag, swipe or use the left and right arrow keys."></div>
+              ${gal.length > 1 ? `<button type="button" class="cg-nav prev" id="cgPrev" aria-label="Previous image">‹</button><button type="button" class="cg-nav next" id="cgNext" aria-label="Next image">›</button>` : ""}
             </div>
+            <p class="muted cg-hint" id="cgHint">Drag or swipe to move. Click a picture to open it.</p>
           </div>` : ""}
 
         </div>
@@ -301,6 +299,7 @@ export async function viewMember(app, id) {
                       <label for="i_msg" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;opacity:.6">${ico("mail")} Your message <span class="req">*</span></label>
                       <textarea id="i_msg" maxlength="700" rows="5" placeholder="Introduce yourself and explain what you're proposing…" style="resize:vertical"></textarea>
                       <div class="err-msg">Add a short message</div>
+                      <div class="muted" id="i_cnt" style="text-align:right;font-size:12px;margin-top:4px">0 / 700</div>
                     </div>
                     <button type="button" class="btn btn-sm btn-block" id="draftAI" style="margin-bottom:10px">${ico("sparkle")} Draft with AI</button>
                     <button class="btn btn-primary btn-block" id="introBtn" type="submit">${ico("send")} Send introduction request</button>
@@ -321,6 +320,23 @@ export async function viewMember(app, id) {
 
   // Owner-only: read my own site again, then re-render the page so the new About text is the one on screen.
   // Disabled while it runs, because a read takes seconds and a second click would start a second one.
+  // Gallery strip. Replaced by a plain grid if WebGL is missing or a picture cannot be loaded.
+  if (_cg) { _cg.destroy(); _cg = null; }
+  const cgBox = $("#cgBox");
+  if (cgBox && gal.length) {
+    const grid = () => {
+      const w = cgBox.parentElement;
+      if (!w) return;
+      w.outerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:8px">${gal.map((g, i) => `<button onclick="openGallery(${i})" aria-label="View image ${i + 1}" style="padding:0;border:none;border-radius:10px;overflow:hidden;aspect-ratio:4/3;cursor:pointer;background:var(--surface)"><img src="${esc(g)}" alt="" style="width:100%;height:100%;object-fit:cover"></button>`).join("")}</div>`;
+      const h = $("#cgHint"); if (h) h.remove();
+    };
+    _cg = createCircularGallery(cgBox, { images: gal, bend: 3, borderRadius: 0.05, scrollEase: 0.05, onItemClick: (i) => openGallery(i), onFail: grid });
+    const pv = $("#cgPrev"), nx = $("#cgNext");
+    if (pv) pv.onclick = () => _cg && _cg.prev();
+    if (nx) nx.onclick = () => _cg && _cg.next();
+    window.addEventListener("hashchange", () => { if (_cg) { _cg.destroy(); _cg = null; } }, { once: true });
+  }
+
   const rescan = $("#rescanSite");
   if (rescan) rescan.onclick = async () => {
     rescan.disabled = true;
@@ -349,18 +365,36 @@ export async function viewMember(app, id) {
       else { btn.disabled = false; btn.innerHTML = `${ico("send")} Send introduction request`; }
     };
 
+    const updCnt = () => { const t = $("#i_msg"), c = $("#i_cnt"); if (t && c) { c.textContent = t.value.length + " / 700"; c.style.color = t.value.length >= 700 ? "var(--red)" : ""; } };
+    if ($("#i_msg")) { $("#i_msg").addEventListener("input", updCnt); updCnt(); }
     const dBtn = $("#draftAI");
     if (dBtn) dBtn.onclick = async () => {
       if (!state.USER) { toast("Create an account first", "Register to draft an introduction.", false); go("#/register"); return; }
       dBtn.disabled = true; dBtn.innerHTML = ico("sparkle") + " Drafting…";
       const msg = await _svc.draftIntro({ toMemberId: member.id });
-      if (msg) $("#i_msg").value = msg;
+      if (msg) { $("#i_msg").value = fitMessage(msg, 700); updCnt(); }
       dBtn.disabled = false; dBtn.innerHTML = ico("sparkle") + " Draft again with AI";
     };
   }
 }
 
+/**
+ * Cut a message down to max characters, ending on a full sentence where possible.
+ * @param {string} text message
+ * @param {number} max limit
+ * @returns {string}
+ */
+function fitMessage(text, max) {
+  const t = String(text || "").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "), cut.lastIndexOf(".\n"));
+  return end > max * 0.5 ? cut.slice(0, end + 1).trim() : cut.slice(0, max - 1).trimEnd() + "…";
+}
+
 let _galImages = [], _galIdx = 0;
+let _cg = null;
+let _galName = "";
 
 /**
  * Open the member gallery lightbox at an index.
@@ -368,27 +402,7 @@ let _galImages = [], _galIdx = 0;
  */
 export function openGallery(idx) {
   _galIdx = idx;
-  const src = _galImages[_galIdx] || "";
-  const el = document.getElementById("vmodal");
-  if (el) el.remove();
-  const total = _galImages.length;
-  const modal = document.createElement("div");
-  modal.className = "vmodal"; modal.id = "vmodal";
-  modal.setAttribute("role", "dialog"); modal.setAttribute("aria-modal", "true");
-  modal.innerHTML = `<div class="vbox">
-    <div class="vstage" style="position:relative">
-      <img src="${esc(src)}" alt="" style="width:100%;height:100%;object-fit:contain">
-      ${total > 1 ? `<button onclick="openGallery((_galIdx-1+${total})%${total})" style="position:absolute;left:8px;top:50%;transform:translateY(-50%);background:rgba(0,0,0,.5);color:#fff;border:none;border-radius:50%;width:36px;height:36px;cursor:pointer;font-size:18px">‹</button><button onclick="openGallery((_galIdx+1)%${total})" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:rgba(0,0,0,.5);color:#fff;border:none;border-radius:50%;width:36px;height:36px;cursor:pointer;font-size:18px">›</button>` : ""}
-    </div>
-    <div class="vbar"><div><b class="serif">${total > 1 ? `Image ${_galIdx+1} of ${total}` : "Image"}</b></div><button class="icon-btn" onclick="closeVideo()" aria-label="Close">${ico("x")}</button></div>
-  </div>`;
-  modal.onclick = e => { if (e.target === modal) closeVideo(); };
-  document.body.appendChild(modal); modal.querySelector(".icon-btn").focus();
-  modal.addEventListener("keydown", e => {
-    if (e.key === "Escape") closeVideo();
-    if (e.key === "ArrowRight") openGallery((_galIdx+1) % total);
-    if (e.key === "ArrowLeft") openGallery((_galIdx-1+total) % total);
-  });
+  openLightbox(_galImages, idx, _galName);
 }
 
 /**
@@ -408,4 +422,4 @@ export function openVideo(name, src) {
 /**
  * Close the video modal.
  */
-export function closeVideo() { const m = $("#vmodal"); if (m) m.remove(); }
+export function closeVideo() { const m = $("#vmodal"); if (m) m.remove(); closeLightbox(); }

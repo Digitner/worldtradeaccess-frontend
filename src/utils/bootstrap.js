@@ -4,6 +4,9 @@ import { initTheme } from '../themes/theme.js';
 import { initNavbar, renderChrome } from '../components/Navbar/navbar.js';
 import { route } from './router.js';
 import { initFx } from './fx.js';
+import { initNav } from './nav.js';
+import { initDropdowns } from './dropdown.js';
+import { initDropzones } from './dropzone.js';
 import { initTracking } from './activity.js';
 import { state } from './state.js';
 import LocalStorage from '../config/LocalStorage.js';
@@ -17,9 +20,12 @@ export async function bootstrap() {
   if (window.__wtaBooted) return;
   window.__wtaBooted = true;
 
+  initNav();         // clean URLs: /x instead of /#/x (old links are rewritten)
   initTheme();
   initNavbar();
   watchPasswordFields(); // eye (show/hide) button on every password box, including ones rendered later
+  initDropdowns();
+  initDropzones();   // drag and drop onto every file picker
   initFx();          // route changes go through the page sweep, then route()
   initTracking();    // optional click tracking (browser only, off until a member agrees)
 
@@ -35,7 +41,7 @@ export async function bootstrap() {
       const d = response?.data;
       if (d?.responseCode === 100 ) {
         const user = { ...(d.member || {}), ...(d.user || d.result || {}) };
-        LocalStorage.setUser(user);
+        LocalStorage.setUser(user, d.member || LocalStorage.memberDetails);
         state.USER = user;
         renderChrome();
       } else if (d?.responseCode === 118 || response?.returncode === 2) {

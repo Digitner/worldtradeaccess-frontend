@@ -3,7 +3,7 @@ import { setSessionExpiry, getSessionExpiry, isSessionExpired, clearAllClientDat
 import { getDeviceId, DEVICE_KEY } from "../src/utils/device.js";
 
 const DAY = 86400000;
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); window.location.hash = ""; });
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); window.location.hash = ""; history.replaceState({}, "", "/"); });
 
 describe("session expiry", () => {
   test("defaults to the configured number of days", () => {
@@ -47,7 +47,7 @@ describe("expiry wipe", () => {
     localStorage.setItem("wta_token", "t");
     await expireSession("expired");
     expect(localStorage.getItem("wta_token")).toBeNull();
-    expect(window.location.hash).toBe("#/login");
+    expect(window.location.pathname).toBe("/login");
     expect(takeSessionNotice()).toMatch(/session has expired.*log in again/i);
     expect(takeSessionNotice()).toBeNull();
   });
@@ -58,7 +58,7 @@ describe("expiry wipe", () => {
     const stop = startSessionWatch(hook, 100000);
     await new Promise((r) => setTimeout(r, 10));
     expect(hook).toHaveBeenCalled();
-    expect(window.location.hash).toBe("#/login");
+    expect(window.location.pathname).toBe("/login");
     stop();
   });
   test("watch leaves a live session alone", () => {

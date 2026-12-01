@@ -7,7 +7,7 @@ import { AI_NAME } from '../../constant/brand.js';
 import { ROLE_META, TYPE_LABEL } from '../../constant/roles.js';
 import { EXAMPLES, POP_SEARCH } from '../../constant/search.js';
 import useServices from './hooks/useServices.js';
-import { $, $$, bold, esc, ico, imgTag, photo, wc } from '../../utils/helpers.js';
+import { $, $$, bold, linkNames, esc, ico, imgTag, photo, wc } from '../../utils/helpers.js';
 import { go } from '../../utils/router.js';
 import { state } from '../../utils/state.js';
 import { decorateForm, validateField, FIELD_KIND } from '../../utils/fields.js';
@@ -16,6 +16,8 @@ export function quickSearch(q, role) { state.HERO.q = q; state.HERO.role = role 
 
 export async function viewSearch(app, _a, soft) {
   if (soft && state.SR.last) return;
+  const mine = state.USER && (state.USER.goal || state.USER.type);
+  if (!state.SR.picked && mine && ROLE_META[mine]) state.SR.role = mine;
   if (state.HERO.q != null) state.SR.role = state.HERO.role || state.SR.role;
   const preIntent = state.HERO.q != null ? state.HERO.q : ((state.USER && state.USER.seek) ? state.USER.seek : "");
   const auto = state.HERO.q != null || (!!preIntent && !state.SR.last);
@@ -42,7 +44,7 @@ export async function viewSearch(app, _a, soft) {
     <div id="s_results" style="margin-top:24px"></div>
   </div></section>`;
 
-  $("#s_roles").onclick = e => { const b = e.target.closest(".role"); if (!b) return; state.SR.role = b.dataset.role; $$("#s_roles .role").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderExamples(); };
+  $("#s_roles").onclick = e => { const b = e.target.closest(".role"); if (!b) return; state.SR.role = b.dataset.role; state.SR.picked = true; $$("#s_roles .role").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderExamples(); };
   const ta = $("#s_intent");
   decorateForm({ s_intent: { kind: FIELD_KIND.MANDATORY, msg: "Describe what you're looking for" } }); // red = required (SOP)
   const updWc = () => { const n = wc(ta.value); $("#s_wc").textContent = n + " word" + (n === 1 ? "" : "s"); $("#s_wc").classList.toggle("warn", n > 25); };
@@ -115,6 +117,7 @@ export async function runSearch() {
       // Set when the searcher's OWN listing matches what they searched for. Never a result - you are not
       // introduced to yourself - but worth saying, or their own catalogue looks un-findable.
       ownMatch: result.own_listing_match || null,
+      answerLinks: result.answer_links || [],
     };
   } else {
     toast("No matches", "No strong matches found. Try adjusting your description.", false);
@@ -242,11 +245,11 @@ export function renderMatches(res, out) {
   const list = out.matches || [];
   let html = "";
   if (out.live && out.answer) {
-    html += `<div class="answer" role="status" aria-live="polite"><div class="hd"><b class="serif answer-title">${AI_NAME}'s answer</b></div><p>${bold(out.answer)}</p>${out.searchId ? voteRow("answer", null, "Was this answer useful?") : ""}</div>`;
+    html += `<div class="answer" role="status" aria-live="polite"><div class="hd"><b class="serif answer-title">${AI_NAME}'s answer</b></div><p>${linkNames(out.answer, [...(out.answerLinks || []), ...out.matches.map(d => ({ id: d.id, name: d.m.name }))])}</p>${out.searchId ? voteRow("answer", null, "Was this answer useful?") : ""}</div>`;
   }
   html += ownMatchNote(out.ownMatch);
   if (!list.length) {
-    res.innerHTML = html + `<div class="empty">No member in the network matches that yet. Try different words, another goal, or one of the examples.</div>`;
+    res.innerHTML = html + `<div class="empty">Nothing to show yet. Try different words, choose another goal, or tap one of the examples above.</div>`;
     wireVotes(res, out);   // the answer above can still be rated even when nothing matched
     return;
   }

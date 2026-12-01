@@ -39,7 +39,7 @@ function useServices() {
       const response = await APIRequest.request("POST", `${ConfigAPIURL.funding}/${fundingId}/interest`, "");
       const d = response?.data;
       if (d?.responseCode === 100) {
-        toast("Interest expressed!", "The chamber has been notified.");
+        toast("Interest sent", "The company has been notified and will accept or decline.");
         return d.result || true;
       }
       toast("Error", d?.message || "Could not express interest.", false);
@@ -50,25 +50,42 @@ function useServices() {
     }
   };
 
-  const advanceDeal = async (dealId, toStage) => {
-    if (!state.USER) return "guest";
+  const withdrawInterest = async (fundingId) => {
     try {
-      const response = await APIRequest.request("POST", `${ConfigAPIURL.deals}/${dealId}/advance`, JSON.stringify({ to_stage: toStage }));
+      const response = await APIRequest.request("DELETE", `${ConfigAPIURL.funding}/${fundingId}/interest`, "");
       const d = response?.data;
       if (d?.responseCode === 100) {
-        toast("Deal advanced!", "Your deal has moved to the next stage.");
-        return d.result || true;
+        toast("Interest withdrawn", "The listing owner has been told.");
+        return true;
       }
-      // Member trying to advance beyond stage 1 — chamber facilitates the rest
-      if (d?.message && d.message.includes("Members may only advance")) {
-        toast("Chamber facilitates next step", "The chamber will move your deal forward once both parties are ready. No action needed from you.", true);
-        return "chamber";
-      }
-      toast("Error", d?.message || "Could not advance deal.", false);
+      toast("Error", d?.message || "Could not withdraw.", false);
+      return false;
+    } catch {
+      toast("Error", "Unable to withdraw.", false);
+      return false;
+    }
+  };
+
+  const addDocument = async (fundingId, body) => {
+    try {
+      const response = await APIRequest.request("POST", `${ConfigAPIURL.funding}/${fundingId}/documents`, JSON.stringify(body));
+      const d = response?.data;
+      if (d?.responseCode === 100) return d.document;
+      toast("Error", d?.message || "Could not save the document.", false);
       return null;
     } catch {
-      toast("Error", "Unable to advance deal.", false);
+      toast("Error", "Could not save the document.", false);
       return null;
+    }
+  };
+
+  const removeDocument = async (fundingId, docId) => {
+    try {
+      const response = await APIRequest.request("DELETE", `${ConfigAPIURL.funding}/${fundingId}/documents/${docId}`, "");
+      return response?.data?.responseCode === 100;
+    } catch {
+      toast("Error", "Could not remove the document.", false);
+      return false;
     }
   };
 
@@ -87,7 +104,7 @@ function useServices() {
     } catch { return 0; }
   };
 
-  return { getFundingDetail, getDocuments, expressInterest, advanceDeal, getInboundDealsCount };
+  return { getFundingDetail, getDocuments, expressInterest, withdrawInterest, addDocument, removeDocument, getInboundDealsCount };
 }
 
 export default useServices;

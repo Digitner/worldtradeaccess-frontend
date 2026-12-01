@@ -69,6 +69,12 @@ describe("register", () => {
     reply({ responseCode: 120, message: "Company name already registered", duplicate_fields: ["company"] });
     expect((await registerComplete({})).duplicate).toEqual(["company"]);
   });
+  test("complete passes on the pending-membership result and message", async () => {
+    reply({ responseCode: 100, message: "Account created. Your BACC Member request is pending admin approval.", accessToken: "AT", user: { email: "a@b.co" }, member: { tier: "open" }, membership: { status: "pending", tier: "open" }, session_expires_at: Date.now() + 1e9 });
+    const r = await registerComplete({ email: "a@b.co", password: "x", tier: "bacc" });
+    expect(r.membership).toMatchObject({ status: "pending" });
+    expect(r.message).toMatch(/pending admin approval/);
+  });
   test("resend reports the retry-after seconds", async () => {
     reply({ responseCode: 429, message: "wait", retry_after: 42 });
     expect(await resendOtp("a@b.co", "login")).toMatchObject({ ok: false, retryAfter: 42 });

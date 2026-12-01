@@ -32,7 +32,10 @@ class ConfigAPIURL {
   static dashboard        = `${this.baseUrl}/api/me/dashboard`;
   static myListing        = `${this.baseUrl}/api/me/listing`;
   static myPassword       = `${this.baseUrl}/api/me/password`;
+  static myNotifications  = `${this.baseUrl}/api/me/notifications`;       // GET list + unread count
+  static myNotificationsRead = `${this.baseUrl}/api/me/notifications/read`; // POST {ids?} (all when empty)
   static myIntros         = `${this.baseUrl}/api/me/intros`;
+  static myIntrosReceived = `${this.baseUrl}/api/me/intros/received`;
   static myFunding        = `${this.baseUrl}/api/me/funding`;
   static myDeals          = `${this.baseUrl}/api/me/deals`;
   static myInboundDeals   = `${this.baseUrl}/api/me/inbound-deals`;
@@ -101,9 +104,11 @@ class ConfigAPIURL {
   // Admin
   static adminSubmissions       = `${this.baseUrl}/api/admin/submissions`;
   static adminSubmissionsExport = `${this.baseUrl}/api/admin/submissions/export.csv`;
+  static myActivitySummary = `${this.baseUrl}/api/me/activity/summary`;
   static adminUserActivity      = `${this.baseUrl}/api/admin/user-activity`;
   static adminUsers             = `${this.baseUrl}/api/admin/users`;
   static adminMembers           = `${this.baseUrl}/api/admin/members`;
+  static adminMembershipRequests = `${this.baseUrl}/api/admin/membership-requests`; // GET ?status= / PATCH /:memberId {action, reason}
   static adminIntros            = `${this.baseUrl}/api/admin/intros`;
   static adminDeals             = `${this.baseUrl}/api/admin/deals`;
   static adminFunding           = `${this.baseUrl}/api/admin/funding`;

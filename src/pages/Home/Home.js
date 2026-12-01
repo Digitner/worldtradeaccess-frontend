@@ -6,7 +6,7 @@ import { mktCardHTML } from '../../components/MarketCard/MarketCard.js';
 import { toast } from '../../components/Toasts/toast.js';
 import { PILLARS } from '../../constant/pillars.js';
 import { SITE_MAP } from '../../constant/content.js';
-import { bgVideo, closerHTML, filmHTML } from '../../components/Page/Page.js';
+import { bgVideo, closerHTML, filmHTML, listingCtaBtn } from '../../components/Page/Page.js';
 import { TYPE_LABEL } from '../../constant/roles.js';
 import { $, $$, esc, ico, img, imgTag, photo } from '../../utils/helpers.js';
 import { go } from '../../utils/router.js';
@@ -73,7 +73,7 @@ export async function viewHome(app){
       <p class="lede" data-wf>Find buyers, suppliers, investors, funders and joint-venture partners across more than 20 economies. Say what you seek in 25 words, and AI shows you who fits and why.</p>
       <form class="hsr fadein" style="--i:12" onsubmit="heroSearch(event)" role="search"><label class="vh" for="heroRole">What you want to do</label><select id="heroRole">${[["buy","I want to source"],["sell","I want to sell"],["capital","I want to raise capital"],["invest","I want to invest"],["jv","I want a JV partner"]].map(([k,l])=>`<option value="${k}">${l}</option>`).join("")}</select><label class="vh" for="heroQ">What you seek</label><input id="heroQ" placeholder="e.g. halal snacks distributor in Malaysia"><button type="submit">${ico("sparkle")} Find matches</button></form>
       <div class="trend fadein" style="--i:13;justify-content:center"><span style="color:#a9b8cf;font-size:12.5px">Trending:</span>${finalTrending.map(t=>`<button class="tc" onclick="heroChip('${esc(t)}')">${esc(t)}</button>`).join("")}</div>
-      <div class="hv-cta fadein" style="--i:14"><button onclick="go('#/register')">Create your listing</button></div>
+      <div class="hv-cta fadein" style="--i:14">${listingCtaBtn()}</div>
     </div>
     <div class="cue" aria-hidden="true"></div>
     <button class="vtoggle" id="vtoggle" aria-label="Pause background video">Pause video</button>

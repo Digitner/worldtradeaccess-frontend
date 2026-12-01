@@ -64,7 +64,6 @@ function useServices() {
       );
       const d = response?.data;
       if (d?.responseCode === 100 ) {
-        publishNotification("Introduction sent!", "success");
         return "sent";
       }
       publishNotification(d?.message || "Could not send introduction.", "error");
@@ -84,7 +83,8 @@ function useServices() {
       );
       const d = response?.data;
       if (d?.responseCode === 100 ) return d.result?.message || d.message || "";
-      publishNotification(d?.message || "Could not draft an introduction.", "error");
+      const why = String(d?.message || "");
+      publishNotification(/700/.test(why) ? "The AI draft came out too long. Press Draft with AI again, or write a short message yourself." : (why || "Could not draft an introduction."), "error");
       return "";
     } catch {
       publishNotification("Unable to draft an introduction.", "error");

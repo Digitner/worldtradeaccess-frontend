@@ -9,9 +9,10 @@ import { FOR_T } from '../constant/content.js';
 import LocalStorage from '../config/LocalStorage.js';
 import ConfigAPIURL from '../config/ConfigAPIURL.js';
 import APIRequest from './APIRequest.js';
-import { $, esc, fmtShort, load, save } from './helpers.js';
+import { $, esc, fmtShort, load, save, toMs } from './helpers.js';
 import { curBase, route } from './router.js';
 import { state } from './state.js';
+import { curHash } from './nav.js';
 
 export const NOTICE_VERSION = "2026-11b";
 export const ACTIVITY_DAYS = 365;
@@ -79,9 +80,62 @@ export function setConsent(status, method, u) {
   const all = consents(); all[id] = { status, at: Date.now(), version: NOTICE_VERSION, method }; save(KEY_CONSENT, all);
   if (canSync()) APIRequest.request("POST", ConfigAPIURL.myActivityConsent, JSON.stringify({ status, version: NOTICE_VERSION, method })).catch(() => {});
 }
+/**
+ * Load this account's saved activity choice from the server into this browser (a new browser or private window
+ * starts empty). Call once the person is signed in. Resolves to the consent state afterwards.
+ * @returns {Promise<string>} "granted", "declined", "withdrawn" or "unset"
+ */
+export async function syncConsent() {
+  try { sessionStorage.removeItem("wta_act_srv"); } catch (e) {}
+  if (!canSync()) return consentState();
+  try {
+    const r = await APIRequest.request("GET", ConfigAPIURL.myActivity, "");
+    const c = r && r.data && r.data.responseCode === 100 ? r.data.consent : null;
+    const id = acctId();
+    if (c && c.status && id) {
+      const all = consents();
+      all[id] = { status: c.status, at: typeof c.at === "number" ? c.at : toMs(c.at) || Date.now(), version: c.version || NOTICE_VERSION, method: "server" };
+      save(KEY_CONSENT, all);
+      try { localStorage.setItem(KEY_ASKED, "1"); } catch {}
+    } else if (id) {
+      const mine = consents()[id];
+      if (mine && mine.status && mine.version === NOTICE_VERSION) {
+        APIRequest.request("POST", ConfigAPIURL.myActivityConsent, JSON.stringify({ status: mine.status, version: mine.version, method: "resync" })).catch(() => {});
+      }
+    }
+  } catch {}
+  return consentState();
+}
+
+/**
+ * Ask the one-time activity question in a window. Resolves after the person picks Agree or No thanks.
+ * @returns {Promise<void>}
+ */
+export function askConsent() {
+  return new Promise((resolve) => {
+    const ov = document.createElement("div");
+    ov.className = "fe-ov";
+    ov.innerHTML = `<div class="fe-card" role="dialog" aria-modal="true" aria-label="Your activity on this site">
+      <h2 style="font-size:20px;margin:0 0 8px">Your activity on this site</h2>
+      <p style="margin:0 0 10px;font-size:14.5px;line-height:1.55">May WorldTradeAccess record what you click while you're logged in, to suggest better matches for you? This is optional, and you can change it any time in your dashboard.</p>
+      <details><summary>What this means</summary>${noticeHTML()}</details>
+      <div class="fe-foot"><button type="button" class="btn btn-ghost" data-v="declined">No thanks</button><button type="button" class="btn btn-primary" data-v="granted">I agree</button></div></div>`;
+    document.body.appendChild(ov);
+    ov.querySelector(".btn-primary").focus();
+    ov.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-v]"); if (!b) return;
+      try { localStorage.setItem(KEY_ASKED, "1"); } catch {}
+      setConsent(b.dataset.v, "Login prompt");
+      ov.remove();
+      resolve();
+    });
+  });
+}
+
 /* Reads the checkbox from the login/register consent block, once the person is signed in. */
 export function applyConsentFromForm(checkboxId, method) {
   const box = $("#" + checkboxId); if (!box) return;
+  try { localStorage.setItem(KEY_ASKED, "1"); } catch {}
   const was = consentState(), agreed = box.checked;
   if (was !== "granted" && (agreed || was === "unset")) setConsent(agreed ? "granted" : "declined", method);
 }
@@ -114,7 +168,14 @@ export function noticeHTML() {
  * @param {string} id record id
  * @param {string} note note text
  */
+const KEY_ASKED = "wta_consent_asked";
+/**
+ * True once this browser has been shown the activity question and answered it (register or login form).
+ * The question is never shown again; people change their choice later in the dashboard.
+ */
+export function consentAsked() { try { return localStorage.getItem(KEY_ASKED) === "1"; } catch { return false; } }
 export function consentBlock(id, note) {
+  if (consentAsked()) return "";
   return `<div class="consent" id="${id}_box">
   <h3>Your activity on this site</h3>
   <div id="${id}_ask"><label class="consent-check" for="${id}"><input type="checkbox" id="${id}"><span>I agree that WorldTradeAccess may record what I click while I'm logged in, to suggest better matches for me.</span></label>
@@ -127,7 +188,7 @@ export function consentBlock(id, note) {
 export function logActivity(type, label, extra) {
   const u = currentUser();
   if (!u || !trackingOn() || curBase() === "admin") return;
-  const ev = { at: Date.now(), type, label: String(label || "").replace(/\s+/g, " ").trim().slice(0, 90), page: location.hash || "#/", acct: acctId(u), email: u.email, name: userLabel(u), company: userCompany(u), ...extra };
+  const ev = { at: Date.now(), type, label: String(label || "").replace(/\s+/g, " ").trim().slice(0, 90), page: curHash(), acct: acctId(u), email: u.email, name: userLabel(u), company: userCompany(u), ...extra };
   ACTIVITY.unshift(ev); ACTIVITY = ACTIVITY.slice(0, 3000); save(KEY_ACTIVITY, ACTIVITY); TRACK_QUEUE.push(ev);
 }
 /**
@@ -148,7 +209,7 @@ export function flushActivity(leaving) {
     try { fetch(ConfigAPIURL.myActivity, { method: "POST", keepalive: true, credentials: "include", headers: { "Content-Type": "application/json", authtoken: localStorage.getItem("wta_token") || "" }, body }); } catch (e) {}
     return;
   }
-  APIRequest.request("POST", ConfigAPIURL.myActivity, body).then(r => {
+  return APIRequest.request("POST", ConfigAPIURL.myActivity, body).then(r => {
     if (r && r.data && r.data.responseCode === 100) { SERVER_FAILS = 0; return; }
     TRACK_QUEUE = batch.concat(TRACK_QUEUE).slice(0, 500);
     if (++SERVER_FAILS >= 3) markServerOff();
@@ -168,12 +229,32 @@ export async function pullActivity(force) {
     const seen = new Set(ACTIVITY.map(e => e.at + "|" + e.type + "|" + e.label));
     const id = acctId();
     rows.forEach(x => {
-      const at = typeof x.at === "number" ? x.at : Date.parse(x.at || x.createdAt);
+      const at = typeof x.at === "number" ? x.at : toMs(x.at || x.createdAt);
       if (!at || seen.has(at + "|" + x.type + "|" + x.label)) return;
       ACTIVITY.push({ ...x, at, acct: x.acct || id });
     });
     ACTIVITY.sort((p, q) => q.at - p.at); ACTIVITY = ACTIVITY.slice(0, 3000); save(KEY_ACTIVITY, ACTIVITY);
+    backfillActivity(rows.length);
   } catch (e) {}
+}
+/* Activity recorded in this browser before the server could store it is sent once, so the admin console can see it. */
+async function backfillActivity(serverCount) {
+  const id = acctId(); if (!id || !canSync() || !trackingOn()) return;
+  const flag = "wta_act_bf2_" + id;
+  try { if (localStorage.getItem(flag)) return; } catch (e) { return; }
+  const mine = ACTIVITY.filter(e => e.acct === id && e.type && e.at);
+  if (serverCount >= mine.length) { try { localStorage.setItem(flag, "1"); } catch (e) {} return; }
+  const c = consentOf();
+  const slice = mine.sort((a, b) => a.at - b.at);
+  for (let i = 0; i < slice.length; i += 100) {
+    const events = slice.slice(i, i + 100).map(e => ({ at: e.at, type: e.type, label: e.label, page: e.page, member_id: e.member_id, sector: e.sector, country: e.country, goal: e.goal }));
+    const body = JSON.stringify({ notice: NOTICE_VERSION, consent: c ? { status: c.status, at: c.at, version: c.version } : null, events });
+    try {
+      const r = await APIRequest.request("POST", ConfigAPIURL.myActivity, body);
+      if (!r || !r.data || r.data.responseCode !== 100 || !(r.data.saved > 0)) return;
+    } catch (e) { return; }
+  }
+  try { localStorage.setItem(flag, "1"); } catch (e) {}
 }
 /* What this member looks at: sectors, countries and goals of the member pages they opened. */
 export function interests() {
@@ -202,7 +283,7 @@ export function deleteMyActivity() {
 export function initTracking() {
   setInterval(flushActivity, 15000);
   addEventListener("pagehide", () => flushActivity(true));
-  setTimeout(() => pullActivity(true), 1500);
+  setTimeout(() => syncConsent().then(() => pullActivity(true)), 1500);
   document.addEventListener("click", e => {
     if (!trackingOn()) return;
     const t = e.target.closest && e.target.closest("a,button,summary,[role=tab],[role=button],tr[tabindex]"); if (!t || t.closest("[data-no-track]")) return;

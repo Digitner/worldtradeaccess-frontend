@@ -11,6 +11,7 @@ import { toggleTheme } from '../themes/theme.js';
 import { $, $$, esc } from './helpers.js';
 import { logActivity, pageTitle, PAGE_NAME } from './activity.js';
 import { curBase, route } from './router.js';
+import { curHash } from './nav.js';
 
 /**
  * Move the tab indicator under a button.
@@ -37,7 +38,7 @@ function teardown(){CLEAN.forEach(f=>{try{f();}catch(e){}});CLEAN=[];}
  * @param {boolean} soft true on a background refresh: keep focus/scroll
  */
 function enhance(soft){
-  teardown();if(!soft)logActivity('Page','Opened '+pageTitle(location.hash||'#/'));mountProgress();pageBanner(soft);document.body.classList.toggle('over-video',!!$('#app .hv,#app .pbn'));syncHeader();mountVideos();mountStory();
+  teardown();if(!soft)logActivity('Page','Opened '+pageTitle(curHash()));mountProgress();pageBanner(soft);document.body.classList.toggle('over-video',!!$('#app .hv,#app .pbn'));syncHeader();mountVideos();mountStory();
   
   mountCounts(soft);mountSteps();mountGlobe();moveInd($("#audTabs .cur"));mountFX(soft);
 }
@@ -96,12 +97,25 @@ function mountSteps(){
   onClean(()=>{clearInterval(tm);io.disconnect();});
 }
 /* route transition */
-let ROUTING=false;
+let ROUTING=false,LASTBASE=null;
 /**
- * Route with the page-sweep transition.
+ * Route with the page-sweep transition. Moving between tabs of the same page (e.g. #/for/sell to #/for/jv)
+ * only fades the content, with no sweep.
  */
 function softRoute(){
-  const sw=$("#sweep");
+  const sw=$("#sweep"),base=curBase(),same=LASTBASE!==null&&base===LASTBASE;
+  LASTBASE=base;
+  const app=$("#app");
+  if(same&&!ROUTING&&app){
+    if(base==="for"){route(false,true);return;}
+    if(REDUCED.matches){route();return;}
+    app.classList.add("leaving");
+    setTimeout(async()=>{
+      try{await route();}finally{app.classList.remove("leaving");}
+      window.scrollTo({top:0,behavior:"instant"});
+    },160);
+    return;
+  }
   if(REDUCED.matches||ROUTING||!sw){route();window.scrollTo(0,0);return;}
   ROUTING=true;const lab=$("span",sw);lab.textContent=PAGE_NAME[curBase()]||"";splitChars(lab);
   sw.className="on";void sw.offsetWidth;sw.className="on in";lab.classList.add("go");
@@ -316,7 +330,7 @@ function mountGlobal(){
   /* ripple */
   document.addEventListener("pointerdown",e=>{const b=e.target.closest&&e.target.closest(".btn");if(!b)return;const r=b.getBoundingClientRect(),s=document.createElement("span");s.className="ripple";s.style.left=e.clientX-r.left+"px";s.style.top=e.clientY-r.top+"px";b.appendChild(s);setTimeout(()=>s.remove(),720);});
   /* footer wordmark */
-  const fm=$("#footMark");if(fm){fitMark(fm);addEventListener("resize",()=>fitMark(fm));if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>fitMark(fm));splitChars(fm);fitMark(fm);fm.style.setProperty("--cs","32ms");new IntersectionObserver(es=>{es.forEach(e=>{fm.classList.toggle("go",e.isIntersecting);});},{threshold:.2}).observe(fm);}
+  const fm=$("#footMark");if(fm){fitMark(fm);addEventListener("resize",()=>fitMark(fm));if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>fitMark(fm));splitChars(fm);fitMark(fm);fm.style.setProperty("--cs","32ms");const fio=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting){fm.classList.add("go");fio.disconnect();}});},{threshold:.2});fio.observe(fm);}
   /* results that arrive later */
   new MutationObserver(ms=>{ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.nodeType!==1)return;if(n.closest&&n.closest("#s_results,#rankGrid")){const list=n.matches(".match,.answer")?[n]:$$(".match,.answer",n);list.forEach((el,i)=>{el.classList.add("fx-new");el.style.setProperty("--d",String(i*110));});const a=n.matches(".answer")?n:n.querySelector&&n.querySelector(".answer");if(a){const p=$("p",a);if(p){splitWords(p,"wf");requestAnimationFrame(()=>p.classList.add("go"));}}}}));}).observe($("#app"),{childList:true,subtree:true});
   /* theme change */
@@ -408,4 +422,4 @@ export { REDUCED, enhance, softRoute, toggleMotion, syncMotionLabel, syncHeader 
 /**
  * Start effects and route-change handling.
  */
-export function initFx(){ addEventListener("hashchange",()=>softRoute()); }
+export function initFx(){ LASTBASE=curBase(); addEventListener("hashchange",()=>softRoute()); }

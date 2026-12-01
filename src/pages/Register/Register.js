@@ -2,12 +2,12 @@
 import { toast } from '../../components/Toasts/toast.js';
 import useServices from './hooks/useServices.js';
 import { COUNTRIES } from '../../constant/countries.js';
-import { PILLARS } from '../../constant/pillars.js';
+import { PILLARS, PILLAR_HINTS } from '../../constant/pillars.js';
 import { ROLE_META, TIERS } from '../../constant/roles.js';
 import { decorateForm, validators, validateField, setAutoValue, FIELD_KIND } from '../../utils/fields.js';
 import { registerSendOtp, registerVerifyOtp, registerComplete, resendOtp } from '../../utils/authApi.js';
 import { rememberReturnTo, takeReturnTo } from '../../utils/session.js';
-import { $, $$, ico, wc } from '../../utils/helpers.js';
+import { $, $$, esc, ico, wc } from '../../utils/helpers.js';
 import { go } from '../../utils/router.js';
 import { state } from '../../utils/state.js';
 import { applyConsentFromForm, consentBlock } from '../../utils/activity.js';
@@ -20,11 +20,11 @@ import { applyConsentFromForm, consentBlock } from '../../utils/activity.js';
  * @returns {void}
  */
 export function viewRegister(app) {
-  const params = new URLSearchParams(window.location.hash.split("?")[1] || "");
+  const params = new URLSearchParams(location.search);
   const preEmail = params.get("email") || "";
   rememberReturnTo(params.get("next") || ""); // optional ?next=#/page
 
-  let tier = "bacc", goal = "sell", _imageFile = null, _imageUrl = null;
+  let tier = "open", goal = "sell", _imageFile = null, _imageUrl = null;
   let step = "email"; // "email" | "otp" | "profile"
 
   app.innerHTML = `
@@ -61,15 +61,16 @@ export function viewRegister(app) {
       </div>
 
       <!-- Step 2: OTP -->
-      <div id="step_otp_wrap" style="display:none">
+      <div id="step_otp_wrap" style="display:none;margin-top:14px">
         <div class="field" style="margin-bottom:8px">
           <label for="r_otp">${ico("lock")}One-time code</label>
           <input id="r_otp" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code">
           <div class="err-msg">Enter the 6-digit code sent to your email</div>
         </div>
         <p style="font-size:13px;color:var(--text-soft);margin:0 0 8px">
-          Check your inbox for a 6-digit code. Valid for 5 minutes.
-          <button type="button" class="linkish" id="resendOtpBtn" style="font-size:13px">Resend</button>
+          We emailed a 6-digit code to <b id="otpTo"></b>. Valid for 5 minutes.
+          <button type="button" class="linkish" id="resendOtpBtn" style="font-size:13px">Resend</button> &middot;
+          <button type="button" class="linkish" id="editDetailsBtn" style="font-size:13px">Change details</button>
         </p>
       </div>
 
@@ -89,6 +90,7 @@ export function viewRegister(app) {
         <div class="site-prefill" id="sitePrefill" style="display:none"></div>
         <div class="flabel" style="margin-bottom:10px">${ico("shield")}Membership type</div>
         <div class="choice-cards" id="tiers">${Object.entries(TIERS).map(([k, v]) => `<button type="button" class="choice" data-tier="${k}" aria-pressed="${k === tier}"><span class="t">${ico(v.ic)}${v.t}</span><span class="d" style="display:block">${v.d}</span></button>`).join("")}</div>
+        <p class="tier-note" id="tierNote" role="status">${ico("shield")} BACC and BAICT&amp;E memberships are checked by the chamber. Your account is created now and listed as Open until an admin approves it. You will see the status on your dashboard.</p>
         <div class="form-grid" style="margin-top:22px">
           <div class="field"><label for="f_email">${ico("mail")}Verified email</label><input id="f_email" type="email" tabindex="-1"></div>
           <div class="field"><label for="f_name">${ico("building")}Company name</label><input id="f_name" placeholder="e.g. Malabar Spice Exports"><div class="err-msg">Enter your company name</div><div class="err-msg" id="f_name_dup" role="alert">This company name is already registered.</div></div>
@@ -97,7 +99,7 @@ export function viewRegister(app) {
           <div class="field"><label for="f_role">${ico("briefcase")}Designation</label><input id="f_role" placeholder="e.g. Export Director"></div>
           <div class="field"><label for="f_phone">${ico("phone")}Phone</label><input id="f_phone" placeholder="+60 12 345 6789"><div class="err-msg">Enter a valid phone number, like +60 12 345 6789</div><div class="err-msg" id="f_phone_dup" role="alert">This phone number is already registered.</div></div>
           <div class="field"><label for="f_country">${ico("pin")}Country</label><select id="f_country">${COUNTRIES.map(([c]) => `<option value="${c}">${c}</option>`).join("")}</select></div>
-          <div class="field"><label for="f_pillar">${ico("grid")}Sector</label><select id="f_pillar">${PILLARS.map(p => `<option>${p}</option>`).join("")}</select></div>
+          <div class="field"><label for="f_pillar">${ico("grid")}Sector</label><select id="f_pillar">${PILLARS.map(p => `<option data-hint="${esc(PILLAR_HINTS[p] || "")}">${p}</option>`).join("")}</select></div>
         </div>
         <div class="field full" style="margin-top:20px">
           <span class="flabel">${ico("compass")}Primary goal</span>
@@ -112,7 +114,7 @@ export function viewRegister(app) {
         <div class="err-msg" id="dupCompanyAlert" role="alert" style="margin-top:14px;font-size:13.5px"><span id="dupAlertText">Already registered.</span> <button type="button" class="linkish" style="font-size:13.5px" onclick="go('#/login')">Log in</button> if this is your business.</div>
       </div>
 
-      ${consentBlock("r_consent", "If you leave it unticked your membership is unaffected.")}
+      <div id="consentWrap" style="display:none">${consentBlock("r_consent", "If you leave it unticked your membership is unaffected.")}</div>
       <button class="btn btn-primary btn-block" id="regBtn" type="submit" style="margin-top:20px">${ico("mail")} Send code</button>
       <p class="muted" style="text-align:center;margin-top:12px">Already a member? <button type="button" class="linkish" onclick="go('#/login')">Log in</button></p>
     </form>
@@ -141,15 +143,20 @@ export function viewRegister(app) {
   decorateForm(spec);
   /** Validate a list of field ids against the spec. @param {string[]} ids @returns {boolean} */
   const check = (ids) => ids.map((id) => validateField(id, spec[id].kind, spec[id].rule, spec[id].msg)).every(Boolean);
+  let retrying = false;
   let pendingEmail = preEmail;
   let pendingPassword = ""; // held in memory only until the account is created after the OTP
   let pendingSite = "";     // the website typed on step 1, used to pre-fill step 3 and saved with the listing
 
   const setStep = (s) => {
     step = s;
-    $("#step_email_wrap").style.display   = s === "email"   ? "" : "none";
+    // The code box opens on the same screen, under the details already typed (those lock while the code is pending).
+    $("#step_email_wrap").style.display   = s === "profile" ? "none" : "";
     $("#step_otp_wrap").style.display     = s === "otp"     ? "" : "none";
     $("#step_profile_wrap").style.display = s === "profile" ? "" : "none";
+    $("#consentWrap").style.display       = s === "profile" ? "" : "none";
+    ["r_email", "r_site", "r_password", "r_password2"].forEach((id) => { const el = $("#" + id); if (el) el.readOnly = s === "otp"; });
+    if (s === "otp") $("#otpTo").textContent = pendingEmail;
     const btn = $("#regBtn");
     if (s === "email")   btn.innerHTML = `${ico("mail")} Send code`;
     if (s === "otp")     btn.innerHTML = `${ico("arrow-right")} Continue`;
@@ -162,6 +169,7 @@ export function viewRegister(app) {
     if (!c) return;
     tier = c.dataset.tier;
     $$("#tiers .choice").forEach(x => x.setAttribute("aria-pressed", String(x === c)));
+    $("#tierNote").classList.toggle("show", tier !== "open");
   };
 
   // goals wired after profile step shows
@@ -242,6 +250,8 @@ export function viewRegister(app) {
     });
   };
   $("#r_email").oninput = () => setEmailTaken(false);
+
+  $("#editDetailsBtn").onclick = () => { $("#r_otp").value = ""; setStep("email"); $("#r_email").focus(); };
 
   $("#resendOtpBtn").onclick = async () => {
     const btn = $("#resendOtpBtn");
@@ -370,7 +380,9 @@ export function viewRegister(app) {
     btn.disabled = true;
     btn.textContent = "Checking details…";
     clearTimeout(dupTimer);
-    const takenNow = await runDupCheck();
+    // After a failed attempt the account may already exist (the reply can be lost after it is created), so the
+    // pre-check would wrongly say "already registered". The server recognises a retry by email + password.
+    const takenNow = retrying ? [] : await runDupCheck();
     if (takenNow.length) {
       btn.disabled = false;
       btn.innerHTML = `${ico("check")} Create account &amp; publish listing`;
@@ -409,7 +421,8 @@ export function viewRegister(app) {
         }
       }
       applyConsentFromForm("r_consent", "Registration form");
-      toast("Welcome to WorldTradeAccess", "Your listing is live in the network.");
+      if (result.membership?.status === "pending") toast("Account created", result.message || "Your membership request is pending admin approval.");
+      else toast("Welcome to WorldTradeAccess", "Your listing is live in the network.");
       go(takeReturnTo("#/dashboard")); // straight back to the page they were on
       return;
     }
@@ -421,7 +434,8 @@ export function viewRegister(app) {
       if (taken.length) $("#" + DUP_FIELDS[taken[0]][0]).focus();
       toast("Already registered", dupMessage(result.duplicate), false);
     } else {
-      toast("Failed", result.message || "Could not create the account.", false);
+      retrying = true;
+      toast("Could not finish", (result.message ? result.message + ". " : "") + "Press the button again. Your details are kept and nothing is duplicated.", false);
     }
   };
 }

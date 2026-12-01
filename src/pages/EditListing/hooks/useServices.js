@@ -60,10 +60,10 @@ function useServices() {
       // Server-side guard: e.g. ["website","phone"] already registered - EditListing.js shows the red alerts
       if (Array.isArray(d?.duplicate_fields) && d.duplicate_fields.length) return { duplicate: d.duplicate_fields };
       if (d?.responseCode === 100 ) {
-        const updated = d.user || d.result;
-        if (updated) LocalStorage.setUser(updated);
-        publishNotification("Listing saved!", "success");
-        return updated || true;
+        const raw = d.member || d.user || d.result;
+        const { _id, ...updated } = raw || {};
+        if (raw) LocalStorage.setUser({ ...(LocalStorage.userDetails || {}), ...updated }, d.member || LocalStorage.memberDetails);
+        return raw ? { ...updated, _membership: d.membership || null } : true;
       }
       publishNotification(d?.message || "Could not save listing.", "error");
       return null;

@@ -4,6 +4,7 @@
  * The server enforces the same length in the JWT (SESSION_DAYS); this is the user-facing half.
  */
 import { DEVICE_KEY } from "./device.js";
+import { navTo } from './nav.js';
 
 const EXP_KEY = "wta_session_expires";
 const NOTICE_KEY = "wta_session_notice";
@@ -69,7 +70,7 @@ export async function clearAllClientData() {
 export async function expireSession(reason = "expired") {
   await clearAllClientData();
   try { sessionStorage.setItem(NOTICE_KEY, reason); } catch {}
-  window.location.hash = "#/login";
+  navTo("#/login");
 }
 
 /**

@@ -9,16 +9,24 @@ import ConfigAPIURL from '../config/ConfigAPIURL.js';
 import { COMPAT } from '../constant/roles.js';
 import { interests, trackingOn } from './activity.js';
 
-const STOP = new Set("the a an and or of for to in on with from by at as is are be seeking looking want need needs our we us your you that this these those into across over under more most all any new via per".split(" "));
-const words = s => String(s || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(w => w.length > 2 && !STOP.has(w));
+const STOP = new Set("the a an and or of for to in on with from by at as is are be seeking looking want need needs our we us your you that this these those into across over under more most all any new via per international global worldwide distributors distributor wholesalers wholesaler business businesses partners partner partnership products product market markets expand expanding company companies buyers buyer sellers seller suppliers supplier supply export import exporters importers trade trading quality service services solutions leading best high good large small medium based India Malaysia China".toLowerCase().split(" "));
+const stem = w => w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w;
+const words = s => String(s || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(w => w.length > 2 && !STOP.has(w)).map(stem);
 
+/**
+ * Score one member against the user's listing. Returns null when nothing real connects them:
+ * a match needs at least one shared product or topic word, so a CCTV seller is never shown perfumes just
+ * because both are in the Trade sector. Sector, goal fit and browsing only raise the score of a real match.
+ */
 export function scoreLocal(user, m, int) {
-  const reasons = []; let s = 52;
+  const mine = new Set(words((user.seek || "") + " " + (user.company_name || "")));
+  const theirs = words((m.seek || "") + " " + (m.company_name || ""));
+  const hit = [...new Set(theirs.filter(w => mine.has(w)))];
+  if (!hit.length) return null;
+  const reasons = ["Shared: " + hit.slice(0, 3).join(", ")];
+  let s = 50 + Math.min(24, hit.length * 10);
   const ug = user.goal || user.type;
   if (ug && COMPAT[ug] && COMPAT[ug].includes(m.goal)) { s += 12; reasons.push("Complements what you do"); }
-  const mine = new Set(words(user.seek)), theirs = words((m.seek || "") + " " + (m.company_name || ""));
-  const hit = [...new Set(theirs.filter(w => mine.has(w)))];
-  if (hit.length) { s += Math.min(22, hit.length * 7); reasons.push("Shared: " + hit.slice(0, 3).join(", ")); }
   if (user.sector && m.sector === user.sector) { s += 4; reasons.push("Same sector"); }
   if (m.is_verified) s += 3;
   if (int && int.total) {
@@ -42,7 +50,8 @@ export async function getRecommendations(user, opportunities, limit = 5) {
   const me = u => u && ((u._id && u._id === user._id) || (u.email && user.email && String(u.email).toLowerCase() === String(user.email).toLowerCase()));
   const list = (opportunities || []).filter(m => !me(m)).map(m => {
     const l = scoreLocal(user, m, int);
+    if (!l) return null;
     return { m, score: Math.round(m.score ?? m.match_score ?? l.score), reasons: l.reasons };
-  }).sort((a, b) => b.score - a.score).slice(0, limit);
+  }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, limit);
   return { source: int && int.total ? "activity" : "listing", list };
 }

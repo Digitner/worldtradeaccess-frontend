@@ -6,9 +6,10 @@ import { $, $$, esc, fmtDate, ico } from '../../utils/helpers.js';
 import { curBase, route } from '../../utils/router.js';
 import { STORE, state } from '../../utils/state.js';
 import LocalStorage from '../../config/LocalStorage.js';
+import { confirmBox } from '../../utils/confirm.js';
 import useServices from './hooks/useServices.js';
 import { viewLogin } from '../Login/Login.js';
-import { pagerHTML } from '../Activity/Activity.js';
+import { pagerHTML, ago } from '../Activity/Activity.js';
 
 const _svc = useServices();
 
@@ -102,11 +103,12 @@ export function viewAdmin(app){
   app.innerHTML=`
   <section><div class="wrap">
     <div class="top">
-      <div><span class="kicker">Admin console</span><h1 class="page-h" style="margin-bottom:2px">Admin console.</h1><p class="muted">Manage submissions, members and news content.</p></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="state.ADMIN.loaded=false;loadAdmin();paintAdmin()">${ico("refresh")} Refresh</button><button class="btn btn-sm btn-primary" onclick="exportCSV()">${ico("download")} Export CSV</button></div>
+      <div><span class="kicker">Admin console</span><h1 class="page-h" style="margin-bottom:2px">Admin console.</h1><p class="muted">Members, funding and site content.</p></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="if(!state.ADMIN.section||state.ADMIN.section==='submissions'){admOverviewRefresh()}else{state.ADMIN.loaded=false;loadAdmin();paintAdmin()}">${ico("refresh")} Refresh</button></div>
     </div>
     <div class="toolbar" style="margin-bottom:0">
-      <button class="fbtn adm-tab" data-s="submissions" aria-pressed="${state.ADMIN.section==='submissions'||!state.ADMIN.section}" onclick="admSection('submissions')">${ico("inbox")} Submissions</button>
+      <button class="fbtn adm-tab" data-s="submissions" aria-pressed="${state.ADMIN.section==='submissions'||!state.ADMIN.section}" onclick="admSection('submissions')">${ico("grid")} Overview</button>
+      <button class="fbtn adm-tab" data-s="requests" aria-pressed="${state.ADMIN.section==='requests'}" onclick="admSection('requests')">${ico("shield")} Membership requests<span class="tab-n" id="admReqN" hidden></span></button>
       <button class="fbtn adm-tab" data-s="news" aria-pressed="${state.ADMIN.section==='news'}" onclick="admSection('news')">${ico("news")} News</button>
       <button class="fbtn adm-tab" data-s="adrequests" aria-pressed="${state.ADMIN.section==='adrequests'}" onclick="admSection('adrequests')">${ico("mega")} Ad Requests</button>
       <button class="fbtn adm-tab" data-s="adproducts" aria-pressed="${state.ADMIN.section==='adproducts'}" onclick="admSection('adproducts')">${ico("star")} Ad Products</button>
@@ -119,9 +121,11 @@ export function viewAdmin(app){
       <button class="fbtn adm-tab" data-s="subscribers" aria-pressed="${state.ADMIN.section==='subscribers'}" onclick="admSection('subscribers')">${ico("bell")} Subscribers</button>
       <button class="fbtn adm-tab" data-s="contact" aria-pressed="${state.ADMIN.section==='contact'}" onclick="admSection('contact')">${ico("send")} Contact</button>
     </div>
+    <div class="admreq-bar" id="admReqBar" hidden><span class="dotp"></span><b id="admReqTxt"></b><button class="btn btn-sm btn-primary" onclick="admSection('requests')">Review now</button></div>
     <div id="adm_body"></div>
   </div></section>`;
   updateAdmToolbar(state.ADMIN.section || 'submissions');
+  refreshReqBadge();
   admWatch();
   if(!state.ADMIN.loaded)loadAdmin();
   paintAdmin();
@@ -142,12 +146,14 @@ function updateAdmToolbar(s){
 export function admSection(s){
   state.ADMIN.section = s;
   updateAdmToolbar(s);
+  { const bar=$("#admReqBar"), n=$("#admReqN"); if(bar) bar.hidden = s==="requests" || !n || n.hidden; }
   if(s==='news') paintNewsAdmin();
   else if(s==='adproducts') paintAdProducts();
   else if(s==='adrequests') { _adReqLoaded=false; paintAdRequests(); }
   else if(s==='content') paintContent();
   else if(s==='deals') { _admDealsLoaded=false; paintAdminDeals(); }
   else if(s==='funding') { _admFundingLoaded=false; paintAdminFunding(); }
+  else if(s==='requests') { paintAdminRequests(); }
   else if(s==='members') { _admMembersLoaded=false; paintAdminMembers(); }
   else if(s==='users') { _admUsersLoaded=false; paintAdminUsers(); }
   else if(s==='activity') { _admActUser=null; _admActPage=1; paintAdminActivity(); }
@@ -166,41 +172,79 @@ export function paintAdmin(){
   if(state.ADMIN.section==='content'){if($("#adm_body"))paintContent();return;}
   if(state.ADMIN.section==='deals'){if($("#adm_body"))paintAdminDeals();return;}
   if(state.ADMIN.section==='funding'){if($("#adm_body"))paintAdminFunding();return;}
+  if(state.ADMIN.section==='requests'){if($("#adm_body"))paintAdminRequests();return;}
   if(state.ADMIN.section==='members'){if($("#adm_body"))paintAdminMembers();return;}
   if(state.ADMIN.section==='users'){if($("#adm_body"))paintAdminUsers();return;}
   if(state.ADMIN.section==='activity'){if($("#adm_body"))paintAdminActivity();return;}
   if(state.ADMIN.section==='subscribers'){if($("#adm_body"))paintAdminSubscribers();return;}
   if(state.ADMIN.section==='contact'){if($("#adm_body"))paintAdminContact();return;}
+  paintAdminOverview();
+}
+
+let _ovBusy=false;
+/**
+ * Reload the overview lists.
+ */
+export async function admOverviewRefresh(){
+  if(_ovBusy)return;
+  const btn=$(".ov-tools .icon-btn");if(btn)btn.classList.add("ov-spin");
+  _ovBusy=true;
+  try{
+    const [m,f]=await Promise.all([_svc.getMembers({limit:200}),_svc.getAdminFunding({limit:200})]);
+    _admMembers=m||[];_admFunding=f||[];_admMembersLoaded=true;_admFundingLoaded=true;
+  }finally{_ovBusy=false;}
+  if(!state.ADMIN.section||state.ADMIN.section==='submissions')paintAdminOverview();
+}
+/**
+ * Overview: how many members there are with their details, and the funding listings.
+ */
+export async function paintAdminOverview(){
   const body=$("#adm_body");if(!body)return;
-  if(!state.ADMIN.loaded&&state.ADMIN.loading){body.innerHTML=`<div class="thinking" style="margin-top:16px" role="status"><div class="radar"><svg viewBox="0 0 44 44" fill="none" aria-hidden="true"><circle cx="22" cy="22" r="20" stroke="var(--line)" stroke-width="2"/><path d="M22 2 a20 20 0 0 1 20 20" stroke="var(--blue-bright)" stroke-width="2.5" stroke-linecap="round"/></svg></div><div><b>Loading submissions…</b>${state.ADMIN.err?`<div class="muted">${esc(state.ADMIN.err)}</div>`:""}</div></div>`;return;}
-  const rows=adminRows();
-  const counts={};rows.forEach(r=>counts[r.kind]=(counts[r.kind]||0)+1);
-  const people=new Set(rows.map(r=>(r.who&&r.who.email)||r.uid)).size;
-  const q=state.ADMIN.q.trim().toLowerCase();
-  let list=state.ADMIN.tab==="all"?rows:rows.filter(r=>r.kind===state.ADMIN.tab);
-  if(q)list=list.filter(r=>JSON.stringify([r.who,r.data,FORM_KINDS[r.kind]&&FORM_KINDS[r.kind].label]).toLowerCase().includes(q));
-  const sel=state.ADMIN.sel&&rows.find(r=>r.id===state.ADMIN.sel&&r.uid===state.ADMIN.selU);
-  const kinds=Object.keys(FORM_KINDS);
+  if(!_admMembersLoaded||!_admFundingLoaded){
+    if(_ovBusy)return;
+    _ovBusy=true;
+    body.innerHTML=`<div class="thinking" role="status" style="margin-top:16px"><div class="radar"><svg viewBox="0 0 44 44" fill="none"><circle cx="22" cy="22" r="20" stroke="var(--line)" stroke-width="2"/><path d="M22 2 a20 20 0 0 1 20 20" stroke="var(--blue-bright)" stroke-width="2.5" stroke-linecap="round"/></svg></div><div><b>Loading…</b></div></div>`;
+    try{
+      const [m,f]=await Promise.all([_admMembersLoaded?_admMembers:_svc.getMembers({limit:200}),_admFundingLoaded?_admFunding:_svc.getAdminFunding({limit:200})]);
+      _admMembers=m||[];_admMembersLoaded=true;_admFunding=f||[];_admFundingLoaded=true;
+    }finally{_ovBusy=false;}
+  }
+  if(state.ADMIN.section&&state.ADMIN.section!=='submissions')return;
+  const ms=_admMembers,fs=_admFunding;
+  const mine=m=>fs.filter(f=>[m._id,m.user_id,m.owner_user_id].filter(Boolean).some(id=>String(id)===String(f.member_id)||String(id)===String(f.owner_user_id)));
+  const init=n=>String(n||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase();
   body.innerHTML=`
-    <div class="astat">
-      <button class="kpi" aria-pressed="${state.ADMIN.tab==="all"}" onclick="admTab('all')"><span class="ki">${ico("inbox")}</span><div><div class="n">${rows.length}</div><div class="l">All submissions</div></div></button>
-      <div class="kpi"><span class="ki" style="background:var(--gold-soft);color:var(--gold-text)">${ico("users")}</span><div><div class="n">${people}</div><div class="l">Distinct submitters</div></div></div>
-      <button class="kpi" aria-pressed="${state.ADMIN.tab==="register"}" onclick="admTab('register')"><span class="ki" style="background:var(--green-soft);color:var(--green-text)">${ico("user")}</span><div><div class="n">${counts.register||0}</div><div class="l">Registrations</div></div></button>
-      <button class="kpi" aria-pressed="${state.ADMIN.tab==="intro"}" onclick="admTab('intro')"><span class="ki">${ico("handshake")}</span><div><div class="n">${counts.intro||0}</div><div class="l">Introduction requests</div></div></button>
-      <button class="kpi" aria-pressed="${state.ADMIN.tab==="search"}" onclick="admTab('search')"><span class="ki">${ico("sparkle")}</span><div><div class="n">${counts.search||0}</div><div class="l">AI match searches</div></div></button>
-    </div>
-    <div class="toolbar">
-      <div class="search"><span class="si">${ico("search")}</span><label class="vh" for="adm_q">Search submissions</label><input id="adm_q" placeholder="Search names, emails, companies, messages…" value="${esc(state.ADMIN.q)}"></div>
-    </div>
-    <div class="toolbar" style="margin-top:0">${[["all","All",rows.length,"inbox"],...kinds.map(k=>[k,FORM_KINDS[k].label,counts[k]||0,FORM_KINDS[k].ic])].map(([k,l,n,i])=>`<button class="fbtn" aria-pressed="${state.ADMIN.tab===k}" onclick="admTab('${k}')">${ico(i)}${l}<span class="n">${n}</span></button>`).join("")}</div>
-    <div class="split">
-      <div class="main">
-        <div class="atbl-wrap">${list.length?`<table class="atbl"><thead><tr><th>When</th><th>Form</th><th>From</th><th>Details</th><th>Account</th></tr></thead><tbody>${list.slice(0,400).map(r=>{const k=FORM_KINDS[r.kind]||{label:r.kind,ic:"file"};const sample=String(r.uid).startsWith("sample-");const acct=sample?'<span class="tag plain">Sample</span>':r.uid==="this-device"?'<span class="tag plain">This device</span>':esc(state.ADMIN.names[r.uid]||"Signed-in viewer");return `<tr tabindex="0" aria-selected="${sel===r}" data-id="${esc(r.id)}" data-u="${esc(r.uid)}"><td class="when">${esc(fmtDate(r.at))}</td><td><span class="tag" style="white-space:nowrap">${ico(k.ic)}${esc(k.label)}</span></td><td><b>${esc((r.who&&r.who.name)||"--")}</b><div class="muted">${esc([(r.who&&r.who.company),(r.who&&r.who.email)].filter(Boolean).join(" · "))}</div></td><td class="sum">${esc(summarize(r))}</td><td>${acct}</td></tr>`;}).join("")}</tbody></table>`:`<div class="empty-c">${ico("inbox")} ${rows.length?"No submissions match this filter.":"No submissions yet. They appear here as visitors register, search, request introductions or send forms."}</div>`}</div>
+    <div class="ov-card">
+      <div class="ov-head">
+        <div><h2>Users</h2><p class="muted">Everyone registered on the platform and the funding they have listed.</p></div>
+        <div class="ov-tools"><span class="ov-total" title="Total users"><b>${ms.length}</b> total user${ms.length===1?"":"s"}</span><button class="icon-btn" onclick="admOverviewRefresh()" aria-label="Refresh" title="Refresh">${ico("refresh")}</button></div>
       </div>
-      <div class="side">${sel?adminDetail(sel):`<div class="drawer"><div class="muted" style="display:flex;gap:8px;align-items:center">${ico("eye")} Select a submission to see every field.</div></div>`}</div>
+      ${ms.length?`<div class="atbl-wrap ov-wrap"><table class="atbl ov-tbl"><thead><tr><th>User</th><th>Contact</th><th>Sector</th><th>Membership</th><th>Status</th><th>Funding</th></tr></thead><tbody>${ms.map((m,i)=>{const n=mine(m).length;return `<tr><td><div class="ov-user"><span class="ov-av">${esc(init(m.company_name))}</span><div><b>${esc(m.company_name||"")}</b><div class="muted">${esc(m.country_name||"")}</div></div></div></td><td class="ov-contact">${esc(m.contact_person||"")}${m.email?`<div class="muted" style="user-select:all">${esc(m.email)}</div>`:""}${m.phone?`<div class="muted">${esc(m.phone)}</div>`:""}</td><td class="muted">${esc(m.sector||"")}</td><td><span class="tag plain">${esc(m.tier||"")}</span></td><td><span class="tag">${esc(m.status||"")}</span></td><td>${n?`<button class="ov-fbtn" onclick="admUserFunding(${i})">${ico("eye")}View · ${n} listing${n===1?"":"s"}</button>`:`<span class="muted">None</span>`}</td></tr>`;}).join("")}</tbody></table></div>`:`<div class="empty" style="margin:16px">${ico("users")} No users yet.</div>`}
     </div>`;
-  const qi=$("#adm_q");qi.oninput=e=>{state.ADMIN.q=e.target.value;const pos=e.target.selectionStart;paintAdmin();const n=$("#adm_q");n.focus();n.setSelectionRange(pos,pos);};
-  $$(".atbl tbody tr").forEach(tr=>{const pick=()=>{state.ADMIN.sel=tr.dataset.id;state.ADMIN.selU=tr.dataset.u;paintAdmin();};tr.onclick=pick;tr.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick();}};});
+}
+
+/**
+ * Open a popup listing every funding listing one user has posted, one row per listing.
+ * @param {number} i index of the user in the overview list
+ */
+export function admUserFunding(i){
+  const m=_admMembers[i];if(!m)return;
+  const list=_admFunding.filter(f=>[m._id,m.user_id,m.owner_user_id].filter(Boolean).some(id=>String(id)===String(f.member_id)||String(id)===String(f.owner_user_id)));
+  const old=$("#ovFundOv");if(old)old.remove();
+  const ov=document.createElement("div");ov.className="fe-ov";ov.id="ovFundOv";
+  ov.innerHTML=`<div class="fe-card ov-modal" role="dialog" aria-modal="true" aria-label="Funding listings">
+    <div class="fe-head"><div><h2>Funding listings</h2><p class="muted" style="margin:2px 0 0;font-size:13.5px">${esc(m.company_name||"")} · ${list.length} listing${list.length===1?"":"s"}</p></div><button type="button" class="fe-x" aria-label="Close">×</button></div>
+    <div class="ov-rows">${list.map(f=>`<div class="ov-row">
+      <div class="ov-r-main"><b>${esc(f.company||f.company_name||"")}</b><span class="tag">${esc(f.type||"")}</span><span class="tag">${esc(f.status||"")}</span></div>
+      <div class="ov-r-grid"><div><span class="muted">Amount</span><b>${esc(f.amount||"Undisclosed")}</b></div><div><span class="muted">Sector</span><b>${esc(f.sector||"")}</b></div><div><span class="muted">Listed on</span><b>${esc(fmtDate(f.createdAt))}</b></div></div>
+      ${f.description?`<p class="ov-r-desc">${esc(f.description)}</p>`:""}
+    </div>`).join("")}</div></div>`;
+  document.body.appendChild(ov);document.body.style.overflow="hidden";
+  const close=()=>{ov.remove();document.body.style.overflow="";document.removeEventListener("keydown",key);};
+  const key=e=>{if(e.key==="Escape")close();};
+  document.addEventListener("keydown",key);
+  ov.onclick=e=>{if(e.target===ov)close();};
+  ov.querySelector(".fe-x").onclick=close;
 }
 
 /**
@@ -272,6 +316,7 @@ function renderNewsSection() {
         <td><span class="tag">${esc(a.category||"")}</span></td>
         <td class="muted" style="white-space:nowrap">${esc(fmtDate(a.published_at||a.createdAt))}</td>
         <td style="white-space:nowrap;display:flex;gap:6px">
+          <button class="btn btn-sm" onclick="newsView('${esc(a._id)}')">${ico("eye")} View</button>
           <button class="btn btn-sm" onclick="newsEdit('${esc(a._id)}')">${ico("edit")} Edit</button>
           <button class="btn btn-sm" style="color:var(--red,#e55)" onclick="newsDel('${esc(a._id)}')">${ico("trash")} Delete</button>
         </td>
@@ -301,7 +346,7 @@ function renderNewsForm() {
           ${a.image_url ? `<div id="nf_img_prev" style="margin-bottom:8px"><img src="${esc(a.image_url)}" style="max-width:100%;max-height:140px;border-radius:8px;object-fit:cover"><br><button type="button" class="btn btn-sm" style="margin-top:6px;color:var(--red,#e55)" onclick="newsImgClear()">× Remove image</button></div>` : `<div id="nf_img_prev" style="display:none"></div>`}
           <label for="nf_img_file" id="nf_img_drop" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border:2px dashed var(--line);border-radius:10px;padding:16px 12px;cursor:pointer;text-align:center;${a.image_url?"display:none":""}">
             <span style="color:var(--blue-text);font-size:22px;display:inline-flex">${ico("image")}</span>
-            <span style="font-size:13px;color:var(--text-soft)">Click to upload image</span>
+            <span style="font-size:13px;color:var(--text-soft)">Click to upload, or drag an image here</span>
             <span style="font-size:11px;color:var(--text-muted)">JPG, PNG or WebP</span>
           </label>
           <input type="file" id="nf_img_file" accept="image/*" style="display:none">
@@ -399,7 +444,7 @@ export function newsCancel() { _newsEditing = null; renderNewsSection(); }
  * @param {string} id record id
  */
 export async function newsDel(id) {
-  if (!confirm("Delete this article? This cannot be undone.")) return;
+  if (!(await confirmBox({ title: "Delete this article?", message: "This cannot be undone.", confirmText: "Delete" }))) return;
   const ok = await _svc.deleteNews(id);
   if (ok) { _newsArticles = _newsArticles.filter(a => a._id !== id); renderNewsSection(); }
 }
@@ -612,7 +657,7 @@ export function adpCancel() { _adpEditing = null; renderAdProducts(); }
  * @param {string} id record id
  */
 export async function adpDel(id) {
-  if (!confirm("Delete this ad product? It will no longer appear on the Advertise page.")) return;
+  if (!(await confirmBox({ title: "Delete this ad product?", message: "It will no longer appear on the Advertise page.", confirmText: "Delete" }))) return;
   const ok = await _svc.deleteAdProduct(id);
   if (ok) { _adProducts = _adProducts.filter(p => p._id !== id); renderAdProducts(); }
 }
@@ -643,61 +688,84 @@ export async function paintAdminDeals() {
 }
 
 /**
- * Draw the admin deals UI from cached data.
+ * Draw the admin deals UI from cached data. Read-only: owners and investors move their own deals.
  */
 function renderAdminDeals() {
   const body = $("#adm_body"); if (!body) return;
-  const stageCounts = {};
-  _admDeals.forEach(d => { stageCounts[d.stage] = (stageCounts[d.stage] || 0) + 1; });
   const list = _admDealsStageFilter === "" ? _admDeals : _admDeals.filter(d => d.stage === Number(_admDealsStageFilter));
+  const ans = { pending: "Waiting", accepted: "Accepted", declined: "Declined" };
+  const party = (p) => p && (p.company || p.contact || p.email)
+    ? `<b>${esc(p.company || p.contact || "")}</b><div class="muted" style="font-size:12px">${esc([p.company ? p.contact : "", p.email].filter(Boolean).join(" · "))}</div>`
+    : `<span class="muted">—</span>`;
 
   body.innerHTML = `
-    <div class="astat" style="margin-top:16px">
-      <button class="kpi" aria-pressed="${_admDealsStageFilter===''}" onclick="admDealsFilter('')"><span class="ki">${ico("briefcase")}</span><div><div class="n">${_admDeals.length}</div><div class="l">All deals</div></div></button>
-      ${DEAL_STAGE_NAMES.map((name, i) => `<button class="kpi" aria-pressed="${_admDealsStageFilter===String(i)}" onclick="admDealsFilter('${i}')"><span class="ki" style="font-size:12px;font-weight:700">${i}</span><div><div class="n">${stageCounts[i]||0}</div><div class="l">${name}</div></div></button>`).join("")}
-    </div>
-    <div class="top" style="margin-top:12px">
-      <div class="muted"><b>${list.length}</b> deal${list.length===1?"":"s"}</div>
-      <button class="btn btn-sm" onclick="_admDealsLoaded=false;paintAdminDeals()">${ico("refresh")} Refresh</button>
-    </div>
-    ${list.length ? `<div class="atbl-wrap"><table class="atbl"><thead><tr><th>Created</th><th>Listing / Company</th><th>Investor</th><th>Stage</th><th>Move to</th></tr></thead><tbody>
-      ${list.map(d => {
-        const company = d.funding_listing_id?.company || d.listing?.company || "—";
-        const investor = d.user_id?.email || d.investor?.email || "—";
-        const curStage = d.stage ?? 0;
-        return `<tr>
-          <td class="muted" style="white-space:nowrap;font-size:12px">${esc(fmtDate(d.createdAt))}</td>
-          <td><b>${esc(company)}</b></td>
-          <td class="muted" style="font-size:13px">${esc(investor)}</td>
-          <td><span class="tag">${esc(DEAL_STAGE_NAMES[curStage]||curStage)}</span></td>
-          <td>
-            <select class="adm-deal-stage" data-id="${esc(d._id)}" style="font-size:13px;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface)">
-              ${DEAL_STAGE_NAMES.map((n,i) => `<option value="${i}" ${i===curStage?"selected":""}>${i} – ${n}</option>`).join("")}
-            </select>
-          </td>
-        </tr>`;
-      }).join("")}
-    </tbody></table></div>`
-    : `<div class="empty" style="margin-top:24px">${ico("briefcase")} No deals ${_admDealsStageFilter !== "" ? `at stage ${_admDealsStageFilter}` : "yet"}.</div>`}`;
-
-  $$(".adm-deal-stage").forEach(sel => {
-    sel.onchange = async () => {
-      const id = sel.dataset.id;
-      const stage = Number(sel.value);
-      const ok = await _svc.updateDealStage(id, stage);
-      if (ok) {
-        const deal = _admDeals.find(d => d._id === id);
-        if (deal) deal.stage = stage;
-        renderAdminDeals();
-      }
-    };
-  });
+    <div class="ov-card">
+      <div class="ov-head">
+        <div><h2>Deals</h2><p class="muted">Every investor interest in a funding listing. Owners and investors move their own deals; this page is for monitoring.</p></div>
+        <div class="ov-tools">
+          <select id="adm_deal_stage" aria-label="Filter by stage" onchange="admDealsFilter(this.value)">
+            <option value="">All stages</option>${DEAL_STAGE_NAMES.map((n, i) => `<option value="${i}" ${_admDealsStageFilter === String(i) ? "selected" : ""}>${i} · ${n}</option>`).join("")}
+          </select>
+          <span class="ov-total"><b>${list.length}</b> deal${list.length === 1 ? "" : "s"}</span>
+          <button class="icon-btn" onclick="admDealsRefresh()" aria-label="Refresh" title="Refresh">${ico("refresh")}</button>
+        </div>
+      </div>
+      ${list.length ? `<div class="atbl-wrap ov-wrap"><table class="atbl ov-tbl"><thead><tr><th>Listing</th><th>Owner</th><th>Investor</th><th>Stage</th><th>Owner's answer</th><th>Created</th><th></th></tr></thead><tbody>
+        ${list.map((d, i) => {
+          const l = d.funding_listing_id || d.listing || {};
+          const stage = d.stage ?? 0;
+          return `<tr>
+            <td><b>${esc(l.company || "—")}</b><div class="muted" style="font-size:12px">${esc([l.type, l.amount].filter(Boolean).join(" · "))}</div></td>
+            <td>${party(d.owner)}</td>
+            <td>${party(d.investor || { email: d.user_id && d.user_id.email })}</td>
+            <td><span class="tag">${esc(DEAL_STAGE_NAMES[stage] || stage)}</span></td>
+            <td><span class="tag plain">${esc(ans[d.response] || "Waiting")}</span></td>
+            <td class="muted" style="white-space:nowrap;font-size:12.5px">${esc(fmtDate(d.createdAt))}</td>
+            <td><button class="ov-fbtn" onclick="admDealView(${_admDeals.indexOf(d)})">${ico("eye")}View</button></td>
+          </tr>`;
+        }).join("")}
+      </tbody></table></div>`
+      : `<div class="empty" style="margin:16px">${ico("briefcase")} No deals ${_admDealsStageFilter !== "" ? "at this stage" : "yet"}.</div>`}
+    </div>`;
 }
 
 /**
- * Filter the deals list by the chosen value and redraw.
- * @param {string} f filter value
+ * Reload the deals in the background and redraw without a loading screen.
  */
+export async function admDealsRefresh() {
+  const btn = $(".ov-tools .icon-btn"); if (btn) btn.classList.add("ov-spin");
+  _admDeals = (await _svc.getAdminDeals({ limit: 200 })) || [];
+  _admDealsLoaded = true;
+  if (state.ADMIN.section === 'deals') renderAdminDeals();
+}
+
+/**
+ * Open a popup with the full picture of one deal: listing, both parties and the stage history.
+ * @param {number} i index in the loaded deals
+ */
+export function admDealView(i) {
+  const d = _admDeals[i]; if (!d) return;
+  const l = d.funding_listing_id || d.listing || {};
+  const inv = d.investor || { email: d.user_id && d.user_id.email };
+  const old = $("#ovDealOv"); if (old) old.remove();
+  const box = (title, p) => `<div class="ov-box"><span class="muted">${title}</span><b>${esc(p.company || "—")}</b>${[p.contact, p.email, p.phone, p.country].filter(Boolean).map(x => `<div>${esc(x)}</div>`).join("")}</div>`;
+  const hist = (d.events || []).map(e => `<li><b>${esc(DEAL_STAGE_NAMES[e.to] ?? e.to)}</b><span class="muted"> from ${esc(DEAL_STAGE_NAMES[e.from] ?? e.from)} · ${esc(fmtDate(e.at))}</span></li>`).join("");
+  const ov = document.createElement("div"); ov.className = "fe-ov"; ov.id = "ovDealOv";
+  ov.innerHTML = `<div class="fe-card ov-modal" role="dialog" aria-modal="true" aria-label="Deal details">
+    <div class="fe-head"><div><h2>${esc(l.company || "Deal")}</h2><p class="muted" style="margin:2px 0 0;font-size:13.5px">${esc([l.type, l.amount, l.sector].filter(Boolean).join(" · "))}</p></div><button type="button" class="fe-x" aria-label="Close">×</button></div>
+    <div class="ov-r-main" style="margin-top:12px"><span class="tag">${esc(DEAL_STAGE_NAMES[d.stage ?? 0] || d.stage)}</span><span class="tag plain">Owner's answer: ${esc({ pending: "Waiting", accepted: "Accepted", declined: "Declined" }[d.response] || "Waiting")}</span><span class="muted" style="font-size:13px">Started ${esc(fmtDate(d.createdAt))}</span></div>
+    <div class="ov-two">${box("Listing owner", d.owner || {})}${box("Investor", inv)}</div>
+    <h3 style="margin:18px 0 8px;font-size:16px">Stage history</h3>
+    ${hist ? `<ul class="ov-hist">${hist}</ul>` : `<p class="muted" style="margin:0">No stage changes yet. The deal is still at the first stage.</p>`}
+  </div>`;
+  document.body.appendChild(ov); document.body.style.overflow = "hidden";
+  const key = e => { if (e.key === "Escape") close(); };
+  const close = () => { ov.remove(); document.body.style.overflow = ""; document.removeEventListener("keydown", key); };
+  document.addEventListener("keydown", key);
+  ov.onclick = e => { if (e.target === ov) close(); };
+  ov.querySelector(".fe-x").onclick = close;
+}
+
 export function admDealsFilter(f) { _admDealsStageFilter = f; renderAdminDeals(); }
 
 /* ── Admin Funding ───────────────────────────────────────────────────── */
@@ -731,149 +799,119 @@ export async function paintAdminFunding() {
 }
 
 /**
- * Draw the admin funding UI from cached data.
+ * Draw the admin funding UI from cached data. Owners upload their own data-room documents; the admin only reviews.
  */
+let _admFundingQ = "";
+let _admFundingType = "";
 function renderAdminFunding() {
   const body = $("#adm_body"); if (!body) return;
-  const counts = { all: _admFunding.length };
-  FUNDING_STATUSES.forEach(s => counts[s] = _admFunding.filter(f => f.status === s).length);
-  const list = _admFundingStatusFilter === "" ? _admFunding : _admFunding.filter(f => f.status === _admFundingStatusFilter);
-  const sel = _admFundingSelected ? _admFunding.find(f => f._id === _admFundingSelected) : null;
+  const q = _admFundingQ.trim().toLowerCase();
+  const byStatus = (s) => _admFunding.filter(f => f.status === s).length;
+  let list = _admFunding;
+  if (_admFundingStatusFilter) list = list.filter(f => f.status === _admFundingStatusFilter);
+  if (_admFundingType) list = list.filter(f => f.type === _admFundingType);
+  if (q) list = list.filter(f => JSON.stringify([f.company, f.sector, f.type, f.amount, f.owner]).toLowerCase().includes(q));
+  const types = [...new Set(_admFunding.map(f => f.type).filter(Boolean))];
+  const pill = (key, label, n, dot) => `<button class="ov-pill" aria-pressed="${_admFundingStatusFilter === key}" onclick="admFundingFilter('${key}')">${dot ? `<i class="ov-dot" style="background:${dot}"></i>` : ""}${label}<b>${n}</b></button>`;
 
   body.innerHTML = `
-    <div class="astat" style="margin-top:16px">
-      <button class="kpi" aria-pressed="${_admFundingStatusFilter===''}" onclick="admFundingFilter('')"><span class="ki">${ico("rocket")}</span><div><div class="n">${counts.all}</div><div class="l">All listings</div></div></button>
-      ${FUNDING_STATUSES.map(s => `<button class="kpi" aria-pressed="${_admFundingStatusFilter===s}" onclick="admFundingFilter('${s}')"><span class="ki" style="${FUNDING_STATUS_COLOR[s]||""}">${ico(s==="live"?"check":s==="closed"?"x":"lock")}</span><div><div class="n">${counts[s]||0}</div><div class="l">${s.charAt(0).toUpperCase()+s.slice(1)}</div></div></button>`).join("")}
-    </div>
-    <div class="split" style="margin-top:12px">
-      <div class="main">
-        <div class="top"><div class="muted"><b>${list.length}</b> listing${list.length===1?"":"s"}</div><button class="btn btn-sm" onclick="_admFundingLoaded=false;paintAdminFunding()">${ico("refresh")} Refresh</button></div>
-        ${list.length ? `<div class="atbl-wrap"><table class="atbl"><thead><tr><th>Company</th><th>Type</th><th>Amount</th><th>Sector</th><th>Status</th><th>Data room</th></tr></thead><tbody>
-          ${list.map(f => `<tr class="${_admFundingSelected===f._id?"sel-row":""}">
-            <td><b>${esc(f.company||f.company_name||"")}</b><div class="muted" style="font-size:11px">${esc(fmtDate(f.createdAt))}</div></td>
-            <td><span class="tag">${esc(f.type||"")}</span></td>
-            <td class="muted">${esc(f.amount||"Undisclosed")}</td>
-            <td class="muted">${esc(f.sector||"")}</td>
-            <td>
-              <select class="adm-fund-status" data-id="${esc(f._id)}" style="font-size:13px;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);${FUNDING_STATUS_COLOR[f.status]||""}">
-                ${FUNDING_STATUSES.map(s => `<option value="${s}" ${f.status===s?"selected":""}>${s}</option>`).join("")}
-              </select>
-            </td>
-            <td><button class="btn btn-sm" onclick="admFundingOpenRoom('${esc(f._id)}')">${ico("file")} Docs</button></td>
-          </tr>`).join("")}
-        </tbody></table></div>`
-        : `<div class="empty" style="margin-top:24px">${ico("rocket")} No listings.</div>`}
+    <div class="ov-card">
+      <div class="ov-head">
+        <div><h2>Funding listings</h2><p class="muted">Every listing members have published. Owners manage their own data room; you can review documents and change a listing's visibility.</p></div>
+        <div class="ov-tools"><span class="ov-total"><b>${list.length}</b> of ${_admFunding.length}</span><button class="icon-btn" onclick="admFundingRefresh()" aria-label="Refresh" title="Refresh">${ico("refresh")}</button></div>
       </div>
-      <div class="side" id="adm_room_panel">${sel ? renderDataRoomPanel(sel) : `<div class="drawer"><div class="muted">${ico("file")} Click "Docs" on a listing to manage its data room.</div></div>`}</div>
+      <div class="ov-bar">
+        <div class="ov-pills">${pill("", "All", _admFunding.length, "")}${pill("live", "Live", byStatus("live"), "#16a34a")}${pill("closed", "Closed", byStatus("closed"), "#dc2626")}${pill("hidden", "Hidden", byStatus("hidden"), "#94a3b8")}</div>
+        <div class="ov-find"><span class="si">${ico("search")}</span><input id="adm_fund_q" placeholder="Search company, sector, owner…" value="${esc(_admFundingQ)}" aria-label="Search listings"></div>
+        <select id="adm_fund_type" aria-label="Filter by type" onchange="admFundingType(this.value)"><option value="">All types</option>${types.map(t => `<option ${_admFundingType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+      </div>
+      ${list.length ? `<div class="atbl-wrap ov-wrap"><table class="atbl ov-tbl"><thead><tr><th>Listing</th><th>Owner</th><th>Amount</th><th>Sector</th><th>Interest</th><th>Status</th><th></th></tr></thead><tbody>
+        ${list.map(f => `<tr>
+          <td><b>${esc(f.company || f.company_name || "")}</b><div class="muted" style="font-size:12px"><span class="tag" style="margin-right:6px">${esc(f.type || "")}</span>${esc(fmtDate(f.createdAt))}</div></td>
+          <td>${f.owner && (f.owner.company || f.owner.contact) ? `<b>${esc(f.owner.contact || f.owner.company)}</b><div class="muted" style="font-size:12px">${esc([f.owner.email, f.owner.phone].filter(Boolean).join(" · "))}</div>` : `<span class="muted">—</span>`}</td>
+          <td><b>${esc(f.amount || "Undisclosed")}</b></td>
+          <td class="muted">${esc(f.sector || "")}</td>
+          <td class="muted" style="white-space:nowrap">${f.deal_count || 0} investor${(f.deal_count || 0) === 1 ? "" : "s"}</td>
+          <td><select class="adm-fund-status" data-id="${esc(f._id)}" style="font-size:13px;padding:5px 9px;border-radius:8px;border:1px solid var(--line);background:var(--surface);${FUNDING_STATUS_COLOR[f.status] || ""}">${FUNDING_STATUSES.map(s => `<option value="${s}" ${f.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
+          <td><button class="ov-fbtn" onclick="admFundingOpenRoom('${esc(f._id)}')">${ico("eye")}View · ${f.doc_count || 0} doc${(f.doc_count || 0) === 1 ? "" : "s"}</button></td>
+        </tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty" style="margin:16px">${ico("rocket")} No listings match.</div>`}
     </div>`;
 
+  const qi = $("#adm_fund_q");
+  if (qi) qi.oninput = e => { _admFundingQ = e.target.value; const pos = e.target.selectionStart; renderAdminFunding(); const n = $("#adm_fund_q"); n.focus(); n.setSelectionRange(pos, pos); };
   $$(".adm-fund-status").forEach(sel => {
     sel.onchange = async () => {
-      const id = sel.dataset.id;
-      const status = sel.value;
+      const id = sel.dataset.id, status = sel.value;
       const ok = await _svc.updateFundingStatus(id, status);
-      if (ok) {
-        const item = _admFunding.find(f => f._id === id);
-        if (item) item.status = status;
-        sel.style.cssText = `font-size:13px;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);${FUNDING_STATUS_COLOR[status]||""}`;
-      }
+      if (ok) { const item = _admFunding.find(f => f._id === id); if (item) item.status = status; renderAdminFunding(); }
     };
   });
 }
 
 /**
- * Draw the data room panel UI from cached data.
- * @param {object} listing funding listing record
+ * Reload the funding listings in the background and redraw without a loading screen.
  */
-/**
- * Colour-code the data-room "Add document" fields (red = required). Call after the panel HTML is inserted.
- * @returns {void}
- */
-function decorateRoomForm() {
-  decorateForm({
-    adm_doc_title: { kind: FIELD_KIND.MANDATORY },
-    adm_doc_url: { kind: FIELD_KIND.MANDATORY, rule: validators.url, msg: "Paste a valid file URL, like https://…" },
-  });
-}
-
-function renderDataRoomPanel(listing) {
-  const docs = _admFundingDocs;
-  return `<div class="drawer">
-    <div class="top" style="align-items:center">
-      <h3 style="font-size:16px;margin:0">${ico("file")} Data room</h3>
-      <button class="icon-btn" onclick="admFundingCloseRoom()" style="width:32px;height:32px">${ico("x")}</button>
-    </div>
-    <div class="muted" style="font-size:13px;margin:4px 0 12px">${esc(listing.company||"")}</div>
-    <div id="adm_room_docs">
-      ${docs.length ? docs.map(d => `<div class="list-row" style="gap:8px"><span class="ic">${ico("file")}</span><div style="flex:1;min-width:0"><b style="font-size:13px">${esc(d.title)}</b>${d.file_url||d.url?`<div><a href="${esc(d.file_url||d.url)}" target="_blank" rel="noopener" class="muted" style="font-size:12px">${ico("eye")} Open</a></div>`:"<div class='muted' style='font-size:12px'>No file</div>"}</div><button class="btn btn-sm" style="color:var(--red,#e55);flex-shrink:0" onclick="admRoomDel('${esc(d._id)}')">${ico("trash")}</button></div>`).join("")
-      : `<p class="muted" style="font-size:13px">No documents yet.</p>`}
-    </div>
-    <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
-      <b style="font-size:13px">Add document</b>
-      <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
-        <div class="field"><label for="adm_doc_title">Document type</label>
-        <select id="adm_doc_title">
-          ${DOC_TITLES.map(t => `<option>${esc(t)}</option>`).join("")}
-        </select></div>
-        <div class="field"><label for="adm_doc_url">File URL</label>
-        <input id="adm_doc_url" placeholder="File URL (https://…)"><div class="err-msg">Paste a valid file URL, like https://…</div></div>
-        <button class="btn btn-sm btn-primary" onclick="admRoomAdd('${esc(listing._id)}')">${ico("rocket")} Add document</button>
-      </div>
-    </div>
-  </div>`;
+export async function admFundingRefresh() {
+  const btn = $(".ov-tools .icon-btn"); if (btn) btn.classList.add("ov-spin");
+  _admFunding = (await _svc.getAdminFunding({ limit: 200 })) || [];
+  _admFundingLoaded = true;
+  if (state.ADMIN.section === 'funding') renderAdminFunding();
 }
 
 /**
- * Open the data room for a funding listing.
- * @param {string} id record id
+ * Filter the funding list by type.
+ * @param {string} t type
+ */
+export function admFundingType(t) { _admFundingType = t; renderAdminFunding(); }
+
+/**
+ * Open the full details of one listing: what it is, who owns it, how many investors, and its data-room documents.
+ * @param {string} id funding listing id
  */
 export async function admFundingOpenRoom(id) {
+  const f = _admFunding.find(x => x._id === id); if (!f) return;
   _admFundingSelected = id;
-  const listing = _admFunding.find(f => f._id === id);
-  if (!listing) return;
-  const panel = $("#adm_room_panel"); if (!panel) return;
-  panel.innerHTML = `<div class="drawer"><div class="muted">${ico("clock")} Loading documents…</div></div>`;
+  const old = $("#ovFundDet"); if (old) old.remove();
+  const ov = document.createElement("div"); ov.className = "fe-ov"; ov.id = "ovFundDet";
+  const o = f.owner || {};
+  const row = (k, v) => v ? `<div><span class="muted">${k}</span><b>${esc(v)}</b></div>` : "";
+  ov.innerHTML = `<div class="fe-card ov-modal" role="dialog" aria-modal="true" aria-label="Listing details">
+    <div class="fe-head"><div><h2>${esc(f.company || f.company_name || "Listing")}</h2><p class="muted" style="margin:2px 0 0;font-size:13.5px">${esc([f.type, f.amount, f.sector].filter(Boolean).join(" · "))}</p></div><button type="button" class="fe-x" aria-label="Close">×</button></div>
+    <div class="ov-r-main" style="margin-top:12px"><span class="tag">${esc(f.status || "")}</span><span class="muted" style="font-size:13px">Listed ${esc(fmtDate(f.createdAt))} · ${f.deal_count || 0} investor${(f.deal_count || 0) === 1 ? "" : "s"} interested</span></div>
+    ${f.description ? `<p class="ov-r-desc" style="margin-top:10px">${esc(f.description)}</p>` : ""}
+    <div class="ov-box" style="margin-top:14px"><span class="muted">Listing owner</span><b>${esc(o.company || "—")}</b>${[o.contact, o.email, o.phone, o.country].filter(Boolean).map(x => `<div>${esc(x)}</div>`).join("")}</div>
+    <h3 style="margin:18px 0 8px;font-size:16px">Data room documents</h3>
+    <div id="ovFundDocs"><p class="muted" style="margin:0">Loading…</p></div>
+  </div>`;
+  document.body.appendChild(ov); document.body.style.overflow = "hidden";
+  const key = e => { if (e.key === "Escape") close(); };
+  const close = () => { ov.remove(); document.body.style.overflow = ""; document.removeEventListener("keydown", key); _admFundingSelected = null; };
+  document.addEventListener("keydown", key);
+  ov.onclick = e => { if (e.target === ov) close(); };
+  ov.querySelector(".fe-x").onclick = close;
   _admFundingDocs = await _svc.getDataRoomDocs(id);
-  { panel.innerHTML = renderDataRoomPanel(listing); decorateRoomForm(); }
+  paintFundDocs();
+}
+
+function paintFundDocs() {
+  const box = $("#ovFundDocs"); if (!box) return;
+  box.innerHTML = _admFundingDocs.length
+    ? `<div class="ov-rows">${_admFundingDocs.map(d => `<div class="ov-row" style="display:flex;align-items:center;gap:12px;justify-content:space-between"><div style="min-width:0"><b>${esc(d.title)}</b><div class="muted" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.file_name || "File")}</div></div><div style="display:flex;gap:8px;flex:none">${d.file_url ? `<a class="ov-fbtn" href="${esc(d.file_url)}" target="_blank" rel="noopener">${ico("eye")}Open</a>` : ""}<button class="ov-fbtn" style="color:var(--red,#dc2626)" onclick="admRoomDel('${esc(d._id)}')">${ico("x")}Remove</button></div></div>`).join("")}</div>`
+    : `<p class="muted" style="margin:0">The owner hasn't uploaded any documents yet.</p>`;
 }
 
 /**
- * Close the data room panel.
- */
-export function admFundingCloseRoom() {
-  _admFundingSelected = null;
-  const panel = $("#adm_room_panel"); if (!panel) return;
-  panel.innerHTML = `<div class="drawer"><div class="muted">${ico("file")} Click "Docs" on a listing to manage its data room.</div></div>`;
-}
-
-/**
- * Add a room record.
- * @param {string} fundingId funding listing id
- */
-export async function admRoomAdd(fundingId) {
-  const title = $("#adm_doc_title")?.value;
-  const file_url = $("#adm_doc_url")?.value.trim();
-  decorateRoomForm(); // idempotent; makes sure the field is colour-coded before validating
-  if (!validateField("adm_doc_title", FIELD_KIND.MANDATORY) || !validateField("adm_doc_url", FIELD_KIND.MANDATORY, validators.url, "Paste a valid file URL, like https://…")) { toast("Required", "Paste a valid file URL first.", false); return; }
-  const ok = await _svc.addDataRoomDoc(fundingId, { title, file_url });
-  if (ok) {
-    _admFundingDocs = await _svc.getDataRoomDocs(fundingId);
-    const listing = _admFunding.find(f => f._id === fundingId);
-    const panel = $("#adm_room_panel"); if (panel && listing) { panel.innerHTML = renderDataRoomPanel(listing); decorateRoomForm(); }
-  }
-}
-
-/**
- * Delete a room record (the API call asks the admin to confirm first).
+ * Remove one data-room document (moderation; the owner uploads their own).
  * @param {string} docId data-room document id
  */
 export async function admRoomDel(docId) {
-  if (!confirm("Delete this document?")) return;
+  if (!(await confirmBox({ title: "Remove this document?", message: "It will be taken out of the data room.", confirmText: "Remove" }))) return;
   const ok = await _svc.deleteDataRoomDoc(docId);
-  if (ok && _admFundingSelected) {
+  if (ok) {
     _admFundingDocs = _admFundingDocs.filter(d => d._id !== docId);
-    const listing = _admFunding.find(f => f._id === _admFundingSelected);
-    const panel = $("#adm_room_panel"); if (panel && listing) { panel.innerHTML = renderDataRoomPanel(listing); decorateRoomForm(); }
+    const f = _admFunding.find(x => x._id === _admFundingSelected); if (f) f.doc_count = _admFundingDocs.length;
+    paintFundDocs();
   }
 }
 
@@ -889,6 +927,28 @@ let _contentTab = 'partners'; // partners | testimonials | trending
 let _partners = [], _testimonials = [], _trending = [];
 let _contentEditing = null; // null=list, "new"=new, id=edit
 let _contentLoaded = false;
+
+const SEED_CONTENT = {
+  partners: ["Asian Institute of Management","China Construction Bank","Asian Development Bank","BRICS+ Universities Association","SHIELD Group"].map((name, i) => ({ name, active: true, sort_order: i })),
+  trending: ["halal packaged foods","wheat & edible oils","logistics JV partner","solar EPC","Islamic trade finance","IoT devices OEM"].map((keyword, i) => ({ keyword, active: true, sort_order: i })),
+  testimonials: [
+    { quote: "A supermarket group in KL found three qualified halal suppliers in a week. Intent matching did what months of trade-fair cards never could.", name: "Farah Aziz", company: "KL Prime Grocers, Malaysia", initials: "FA" },
+    { quote: "We listed a USD 6M raise and were introduced to two corridor funds within days. The reasoning attached to each match saved us hours of screening.", name: "Dewi Pratama", company: "Garuda Logistics Tech, Indonesia", initials: "DP" },
+    { quote: "As a fund, inbound quality is the whole game. WorldTradeAccess sends us deals that fit our thesis and geography.", name: "Omar Rashid", company: "Gulf Bridge Capital, UAE", initials: "OR" },
+  ].map((t, i) => ({ ...t, active: true, sort_order: i })),
+};
+
+/**
+ * Copy the Home page sample items of the current tab into the database so they can be edited.
+ */
+export async function contentSeed() {
+  const tab = _contentTab;
+  const fn = tab === 'partners' ? _svc.createPartner : tab === 'testimonials' ? _svc.createTestimonial : _svc.createTrending;
+  for (const item of SEED_CONTENT[tab]) await fn(item, true);
+  _contentLoaded = false;
+  await paintContent();
+  toast("Imported", "Sample items added. You can edit or delete them now.");
+}
 
 /**
  * Load (if needed) and draw the content section.
@@ -923,7 +983,7 @@ function renderContent() {
       <button class="btn btn-sm btn-primary" onclick="contentNew()">${ico("rocket")} Add ${_contentTab === 'partners' ? 'partner' : _contentTab === 'testimonials' ? 'testimonial' : 'keyword'}</button>
     </div>
     ${items.length ? `<div class="atbl-wrap"><table class="atbl"><thead><tr>${
-      _contentTab === 'partners' ? '<th>Name</th><th>Website</th><th>Logo URL</th><th>Active</th><th></th>' :
+      _contentTab === 'partners' ? '<th>Name</th><th>Website</th><th>Logo</th><th>Active</th><th></th>' :
       _contentTab === 'testimonials' ? '<th>Quote</th><th>Name</th><th>Company</th><th>Active</th><th></th>' :
       '<th>Keyword</th><th>Sort order</th><th>Active</th><th></th>'
     }</tr></thead><tbody>
@@ -931,7 +991,7 @@ function renderContent() {
         ${_contentTab === 'partners' ? `
           <td><b>${esc(item.name)}</b></td>
           <td class="muted">${esc(item.website || '—')}</td>
-          <td class="muted" style="font-size:12px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.logo_url || '—')}</td>` :
+          <td>${item.logo_url ? `<img src="${esc(item.logo_url)}" alt="" style="height:28px;max-width:90px;object-fit:contain;border-radius:4px">` : '<span class="muted">—</span>'}</td>` :
         _contentTab === 'testimonials' ? `
           <td style="max-width:240px"><span style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">"${esc(item.quote)}"</span></td>
           <td><b>${esc(item.name)}</b></td>
@@ -940,12 +1000,13 @@ function renderContent() {
           <td class="muted">${item.sort_order ?? 0}</td>`}
         <td><span class="tag" style="${item.active !== false ? 'color:var(--green-text)' : 'color:var(--red,#e55)'}">${item.active !== false ? 'Active' : 'Hidden'}</span></td>
         <td style="white-space:nowrap;display:flex;gap:6px">
+          <button class="btn btn-sm" onclick="contentView('${esc(item._id)}')">${ico("eye")} View</button>
           <button class="btn btn-sm" onclick="contentEdit('${esc(item._id)}')">${ico("edit")} Edit</button>
           <button class="btn btn-sm" style="color:var(--red,#e55)" onclick="contentDel('${esc(item._id)}')">${ico("trash")}</button>
         </td>
       </tr>`).join("")}
     </tbody></table></div>`
-    : `<div class="empty" style="margin-top:24px">${ico("grid")} No ${_contentTab} yet. Add one above.</div>`}`;
+    : `<div class="empty" style="margin-top:24px;display:grid;gap:10px;justify-items:center;text-align:center"><div>${ico("grid")} No ${_contentTab} yet. The Home page is showing its built-in sample ${_contentTab === 'trending' ? 'keywords' : _contentTab} until you add your own.</div><button class="btn btn-sm btn-primary" onclick="contentSeed()">${ico("download")} Import the samples so I can edit them</button></div>`}`;
 }
 
 /**
@@ -961,14 +1022,14 @@ function renderContentForm() {
   const fields = _contentTab === 'partners' ? `
     <div class="field full"><label>Name <span class="req">*</span></label><input id="cf_name" value="${esc(item.name || '')}" placeholder="e.g. Asian Development Bank"></div>
     <div class="field"><label>Website</label><input id="cf_website" value="${esc(item.website || '')}" placeholder="https://..."></div>
-    <div class="field"><label>Logo URL</label><input id="cf_logo" value="${esc(item.logo_url || '')}" placeholder="https://... (optional)"></div>
+    <div class="field full"><label>Logo <span class="muted">(optional)</span></label>${imgPickerHTML("cf_logo", item.logo_url, "Drop a logo here, or click to upload")}</div>
     <div class="field"><label>Sort order</label><input id="cf_sort" type="number" value="${item.sort_order ?? 0}"></div>` :
   _contentTab === 'testimonials' ? `
     <div class="field full"><label>Quote <span class="req">*</span></label><textarea id="cf_quote" rows="3">${esc(item.quote || '')}</textarea></div>
     <div class="field"><label>Name <span class="req">*</span></label><input id="cf_name" value="${esc(item.name || '')}" placeholder="e.g. Farah Aziz"></div>
     <div class="field"><label>Company <span class="req">*</span></label><input id="cf_company" value="${esc(item.company || '')}" placeholder="e.g. KL Prime Grocers, Malaysia"></div>
     <div class="field"><label>Initials</label><input id="cf_initials" value="${esc(item.initials || '')}" placeholder="FA (auto if blank)" maxlength="3"></div>
-    <div class="field"><label>Avatar URL</label><input id="cf_avatar" value="${esc(item.avatar_url || '')}" placeholder="https://... (optional)"></div>
+    <div class="field full"><label>Photo <span class="muted">(optional)</span></label>${imgPickerHTML("cf_avatar", item.avatar_url, "Drop a photo here, or click to upload")}</div>
     <div class="field"><label>Sort order</label><input id="cf_sort" type="number" value="${item.sort_order ?? 0}"></div>` : `
     <div class="field full"><label>Keyword <span class="req">*</span></label><input id="cf_keyword" value="${esc(item.keyword || '')}" placeholder="e.g. halal packaged foods"></div>
     <div class="field"><label>Sort order</label><input id="cf_sort" type="number" value="${item.sort_order ?? 0}"></div>`;
@@ -990,11 +1051,12 @@ function renderContentForm() {
       </div>
     </form>`;
 
+  wireImgPicker("cf_logo"); wireImgPicker("cf_avatar");
   // Only the ids of the active tab exist in the DOM; decorateForm ignores the rest.
   const contentSpec = decorateForm(_contentTab === 'partners'
-    ? { cf_name: { kind: FIELD_KIND.MANDATORY, msg: "Enter a name" }, cf_website: { kind: FIELD_KIND.OPTIONAL, rule: validators.url, msg: "Enter a valid website" }, cf_logo: { kind: FIELD_KIND.OPTIONAL, rule: validators.url, msg: "Enter a valid URL" }, cf_sort: { kind: FIELD_KIND.OPTIONAL } }
+    ? { cf_name: { kind: FIELD_KIND.MANDATORY, msg: "Enter a name" }, cf_website: { kind: FIELD_KIND.OPTIONAL, rule: validators.url, msg: "Enter a valid website" }, cf_sort: { kind: FIELD_KIND.OPTIONAL } }
     : _contentTab === 'testimonials'
-    ? { cf_quote: { kind: FIELD_KIND.MANDATORY, msg: "Enter the quote" }, cf_name: { kind: FIELD_KIND.MANDATORY, msg: "Enter a name" }, cf_company: { kind: FIELD_KIND.MANDATORY, msg: "Enter the company" }, cf_initials: { kind: FIELD_KIND.OPTIONAL }, cf_avatar: { kind: FIELD_KIND.OPTIONAL, rule: validators.url, msg: "Enter a valid URL" }, cf_sort: { kind: FIELD_KIND.OPTIONAL } }
+    ? { cf_quote: { kind: FIELD_KIND.MANDATORY, msg: "Enter the quote" }, cf_name: { kind: FIELD_KIND.MANDATORY, msg: "Enter a name" }, cf_company: { kind: FIELD_KIND.MANDATORY, msg: "Enter the company" }, cf_initials: { kind: FIELD_KIND.OPTIONAL }, cf_sort: { kind: FIELD_KIND.OPTIONAL } }
     : { cf_keyword: { kind: FIELD_KIND.MANDATORY, msg: "Enter a keyword" }, cf_sort: { kind: FIELD_KIND.OPTIONAL } });
   $("#contentForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -1026,6 +1088,53 @@ function renderContentForm() {
 }
 
 /**
+ * Markup for an image picker: preview with a remove button, plus a click / drag-and-drop upload area.
+ * The uploaded file's URL is kept in a hidden input with the given id.
+ * @param {string} id hidden input id
+ * @param {string} url current image url
+ * @param {string} hint text shown in the drop area
+ * @returns {string}
+ */
+function imgPickerHTML(id, url, hint) {
+  return `<div class="ip" id="${id}_ip" data-has="${url ? 1 : 0}">
+    <input type="hidden" id="${id}" value="${esc(url || "")}">
+    <div class="ip-prev" ${url ? "" : "hidden"}><img alt="" src="${esc(url || "")}"><button type="button" class="ip-x" aria-label="Remove image" title="Remove image">${ico("x")}</button></div>
+    <label class="ip-drop" ${url ? "hidden" : ""}>${ico("download")}<b>${esc(hint)}</b><span>JPG, PNG or WebP</span><input type="file" accept="image/*" hidden></label>
+    <div class="ip-status" aria-live="polite"></div>
+  </div>`;
+}
+
+/**
+ * Attach upload, drag-and-drop and remove behaviour to an image picker.
+ * @param {string} id hidden input id used in imgPickerHTML
+ */
+function wireImgPicker(id) {
+  const root = $("#" + id + "_ip"); if (!root) return;
+  const val = $("#" + id), prev = root.querySelector(".ip-prev"), drop = root.querySelector(".ip-drop"), file = root.querySelector("input[type=file]"), st = root.querySelector(".ip-status");
+  const saveBtn = () => document.querySelector("#cf_save, form button[type=submit]");
+  const show = (url) => {
+    val.value = url || "";
+    prev.hidden = !url; drop.hidden = !!url;
+    prev.querySelector("img").src = url || "";
+  };
+  const upload = async (f) => {
+    if (!f) return;
+    if (!/^image\//.test(f.type)) { st.textContent = "Please choose an image file."; return; }
+    st.textContent = "Uploading…"; root.classList.add("busy");
+    const b = saveBtn(); if (b) b.disabled = true;
+    const url = await _svc.uploadImage(f);
+    root.classList.remove("busy"); if (b) b.disabled = false;
+    if (url) { show(url); st.textContent = ""; } else { st.textContent = "Upload failed. Try again."; }
+    file.value = "";
+  };
+  file.onchange = e => upload(e.target.files && e.target.files[0]);
+  ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", e => upload(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]));
+  root.querySelector(".ip-x").onclick = () => { show(""); st.textContent = ""; };
+}
+
+/**
  * Switch the content tab and redraw.
  * @param {string} t type/tab key
  */
@@ -1048,7 +1157,7 @@ export function contentCancel() { _contentEditing = null; renderContent(); }
  * @param {string} id record id
  */
 export async function contentDel(id) {
-  if (!confirm("Delete this item?")) return;
+  if (!(await confirmBox({ title: "Delete this item?", message: "This cannot be undone.", confirmText: "Delete" }))) return;
   let ok;
   if (_contentTab === 'partners') ok = await _svc.deletePartner(id);
   else if (_contentTab === 'testimonials') ok = await _svc.deleteTestimonial(id);
@@ -1057,6 +1166,60 @@ export async function contentDel(id) {
     [_partners, _testimonials, _trending] = await Promise.all([_svc.getPartners(), _svc.getTestimonials(), _svc.getTrending()]);
     renderContent();
   }
+}
+
+
+/**
+ * Read-only detail popup used by the admin tabs ("View" buttons).
+ * @param {string} title heading
+ * @param {string} sub small line under the heading
+ * @param {Array<[string,string]>} rows label/value pairs (values are escaped)
+ * @param {string} [img] optional image url
+ */
+function admViewModal(title, sub, rows, img) {
+  const old = $("#vwOv"); if (old) old.remove();
+  const ov = document.createElement("div"); ov.className = "fe-ov"; ov.id = "vwOv";
+  ov.innerHTML = `<div class="fe-card vw-card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="fe-head"><div><h2>${esc(title)}</h2>${sub ? `<p class="muted" style="margin:2px 0 0;font-size:13.5px">${esc(sub)}</p>` : ""}</div><button type="button" class="fe-x" aria-label="Close">×</button></div>
+    ${img ? `<img class="vw-img" src="${esc(img)}" alt="">` : ""}
+    <dl class="vw-dl">${rows.filter(r => r[1] !== undefined && r[1] !== null && r[1] !== "").map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(String(v)).replace(/\n/g, "<br>")}</dd></div>`).join("")}</dl>
+    <div class="fe-foot"><button type="button" class="btn btn-primary" id="vw_close">Close</button></div>
+  </div>`;
+  document.body.appendChild(ov); document.body.style.overflow = "hidden";
+  const key = e => { if (e.key === "Escape") close(); };
+  const close = () => { ov.remove(); document.body.style.overflow = ""; document.removeEventListener("keydown", key); };
+  document.addEventListener("keydown", key);
+  ov.onclick = e => { if (e.target === ov) close(); };
+  ov.querySelector(".fe-x").onclick = close; ov.querySelector("#vw_close").onclick = close;
+}
+/**
+ * Show a news article read-only.
+ * @param {string} id record id
+ */
+export function newsView(id) {
+  const a = _newsArticles.find(x => x._id === id); if (!a) return;
+  admViewModal(a.title, [a.category, fmtDate(a.published_at || a.createdAt)].filter(Boolean).join(" · "), [["Summary", a.excerpt], ["Article", a.body || a.content], ["Status", a.status]], a.image_url);
+}
+/**
+ * Show a content item (partner, testimonial or keyword) read-only.
+ * @param {string} id record id
+ */
+export function contentView(id) {
+  const items = _contentTab === 'partners' ? _partners : _contentTab === 'testimonials' ? _testimonials : _trending;
+  const x = items.find(i => i._id === id); if (!x) return;
+  const live = x.active !== false ? "Active, shown on the Home page" : "Hidden";
+  if (_contentTab === 'partners') admViewModal(x.name, "Partner", [["Website", x.website], ["Display order", x.sort_order], ["Status", live]], x.logo_url);
+  else if (_contentTab === 'testimonials') admViewModal(x.name, x.company, [["Quote", x.quote], ["Initials", x.initials], ["Display order", x.sort_order], ["Status", live]], x.avatar_url);
+  else admViewModal(x.keyword, "Trending keyword", [["Display order", x.sort_order], ["Status", live]]);
+}
+/**
+ * Show a user's account details read-only.
+ * @param {string} id user id
+ */
+export function admUserView(id) {
+  const u = _admUsers.find(x => (x._id || x.id) === id); if (!u) return;
+  const m = u.member || {};
+  admViewModal(u.full_name || u.name || m.contact || u.email, u.email, [["Company", m.company], ["Country", m.country], ["Sector", m.sector], ["Phone", m.phone], ["Membership", [m.tier, m.status].filter(Boolean).join(" · ")], ["Role", u.role], ["Last sign-in", u.last_login_at ? fmtDate(u.last_login_at) : "Never"], ["Joined", fmtDate(u.createdAt || u.created_at)]]);
 }
 
 /* ── Admin Members ───────────────────────────────────────────────────── */
@@ -1153,6 +1316,91 @@ export function admMembersFilter() {
   renderAdminMembers();
 }
 
+/* ── Membership requests ─────────────────────────────────────────────── */
+
+let _reqFilter = "pending";
+const TIER_LABEL = { bacc: "BACC Member", baicte: "BAICT&E Member", open: "Open Listing" };
+
+/**
+ * Update the pending count on the tab and the attention bar at the top of the console.
+ * @param {number} [n] known count; fetched when omitted
+ */
+async function refreshReqBadge(n) {
+  if (n === undefined) { const r = await _svc.getMembershipRequests("pending"); n = r ? r.pending : 0; }
+  const b = $("#admReqN"); if (b) { b.hidden = !n; b.textContent = String(n); }
+  const bar = $("#admReqBar"); if (bar) {
+    bar.hidden = !n || state.ADMIN.section === "requests";
+    const t = $("#admReqTxt"); if (t) t.textContent = n === 1 ? "1 membership request is waiting for your decision" : `${n} membership requests are waiting for your decision`;
+  }
+}
+
+/**
+ * Load and draw the membership requests queue.
+ */
+export async function paintAdminRequests() {
+  const body = $("#adm_body"); if (!body) return;
+  body.innerHTML = `<div class="thinking" role="status" style="margin-top:16px"><div><b>Loading requests…</b></div></div>`;
+  const r = await _svc.getMembershipRequests(_reqFilter);
+  if (state.ADMIN.section !== "requests") return;
+  const list = r?.requests || [];
+  refreshReqBadge(r ? r.pending : undefined);
+  const chip = (k, l) => `<button class="fbtn" aria-pressed="${_reqFilter === k}" onclick="admReqFilter('${k}')">${l}</button>`;
+  const row = m => {
+    const q = m.tier_request || {};
+    const kind = q.status === "pending" ? ((m.tier || "open") === "open" ? "Upgrade request" : "Switch request") : q.status === "approved" ? "Approved" : "Rejected";
+    const when = q.status === "pending" ? q.requested_at : q.decided_at;
+    const acts = q.status === "pending"
+      ? `<button class="btn btn-sm btn-primary" onclick="admReqApprove('${esc(m._id)}')">${ico("check")} Approve</button><button class="btn btn-sm" onclick="admReqAskReject('${esc(m._id)}')">${ico("x")} Reject</button>`
+      : `<span class="tag ${q.status === "approved" ? "green" : ""}">${q.status === "approved" ? "Approved" : "Rejected"}</span>`;
+    return `<div class="rq" id="rq_${esc(m._id)}">
+      <div><h3>${esc(m.company_name || "")} <span class="tag">${esc(kind)}</span></h3>
+        <div class="meta">Wants <b>${esc(TIER_LABEL[q.requested_tier] || q.requested_tier || "")}</b>${q.status === "pending" ? ` · now ${esc(TIER_LABEL[m.tier || "open"])}` : ""} · ${when ? esc(fmtDate(when)) : ""}<br>${esc(m.contact_person || "")}${m.email ? ` · <span style="user-select:all">${esc(m.email)}</span>` : ""}${m.country_name ? ` · ${esc(m.country_name)}` : ""}${m.sector ? ` · ${esc(m.sector)}` : ""}${m.website ? `<br><a href="${esc(m.website)}" target="_blank" rel="noopener">${esc(m.website)}</a>` : ""}${m.review_status === "needs_review" ? `<br><b style="color:#C23B3B">Flagged by the duplicate check. Look at it before approving.</b>` : ""}${q.status === "rejected" && q.reject_reason ? `<br>Reason: ${esc(q.reject_reason)}` : ""}</div></div>
+      <div class="acts">${acts}</div>
+      <div class="why" id="why_${esc(m._id)}"><input type="text" id="why_in_${esc(m._id)}" maxlength="300" placeholder="Reason shown to the member (optional)"><button class="btn btn-sm btn-danger" onclick="admReqReject('${esc(m._id)}')">Confirm reject</button><button class="btn btn-sm" onclick="admReqAskReject('${esc(m._id)}',true)">Cancel</button></div>
+    </div>`;
+  };
+  body.innerHTML = `
+    <div class="top" style="margin-top:16px;flex-wrap:wrap;gap:8px">
+      <div class="toolbar" style="margin:0">${chip("pending", "Waiting")}${chip("approved", "Approved")}${chip("rejected", "Rejected")}${chip("all", "All")}</div>
+      <button class="btn btn-sm" onclick="admSection('requests')">${ico("refresh")} Refresh</button>
+    </div>
+    ${list.length ? list.map(row).join("") : `<div class="empty" style="margin-top:24px">${ico("shield")} ${_reqFilter === "pending" ? "No requests are waiting. New BACC or BAICT&amp;E requests will show up here." : "Nothing to show here yet."}</div>`}`;
+}
+
+/**
+ * Switch the queue filter.
+ * @param {string} k pending | approved | rejected | all
+ */
+export function admReqFilter(k) { _reqFilter = k; paintAdminRequests(); }
+
+/**
+ * Show or hide the reason box under a request.
+ * @param {string} id member id
+ * @param {boolean} [hide] close instead of open
+ */
+export function admReqAskReject(id, hide) {
+  const w = $("#why_" + id); if (!w) return;
+  w.classList.toggle("show", !hide);
+  if (!hide) $("#why_in_" + id)?.focus();
+}
+
+/**
+ * Approve a request and refresh the queue.
+ * @param {string} id member id
+ */
+export async function admReqApprove(id) {
+  if (await _svc.decideMembership(id, "approve")) paintAdminRequests();
+}
+
+/**
+ * Reject a request with the typed reason and refresh the queue.
+ * @param {string} id member id
+ */
+export async function admReqReject(id) {
+  const reason = ($("#why_in_" + id)?.value || "").trim();
+  if (await _svc.decideMembership(id, "reject", reason)) paintAdminRequests();
+}
+
 /* ── Admin Users ─────────────────────────────────────────────────────── */
 
 let _admUsers = [];
@@ -1179,46 +1427,108 @@ export async function paintAdminUsers() {
 /**
  * Draw the admin users UI from cached data.
  */
+let _admUsersQ = "";
+let _admUsersRole = "";
 function renderAdminUsers() {
   const body = $("#adm_body"); if (!body) return;
   const myUid = (() => { try { const t = localStorage.getItem("wta_token"); if (!t) return null; const p = t.split(".")[1]; return JSON.parse(atob(p)).uid; } catch { return null; } })();
+  const q = _admUsersQ.trim().toLowerCase();
+  let list = _admUsers;
+  if (_admUsersRole) list = list.filter(u => (u.role || "member") === _admUsersRole);
+  if (q) list = list.filter(u => JSON.stringify([u.email, u.full_name, u.name, u.member]).toLowerCase().includes(q));
+  const init = n => String(n || "?").trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
 
   body.innerHTML = `
-    <div class="top" style="margin-top:16px">
-      <div class="muted"><b>${_admUsers.length}</b> users</div>
-      <button class="btn btn-sm" onclick="_admUsersLoaded=false;paintAdminUsers()">${ico("refresh")} Refresh</button>
-    </div>
-    ${_admUsers.length ? `<div class="atbl-wrap" style="margin-top:12px"><table class="atbl"><thead><tr><th>Email</th><th>Name</th><th>Created</th><th>Role</th></tr></thead><tbody>
-      ${_admUsers.map(u => {
-        const isSelf = u._id === myUid || u.id === myUid;
-        return `<tr ${isSelf?"style=\"background:var(--blue-soft,#e8f0fe)10\"":" "}>
-          <td style="user-select:all;font-size:13px">${esc(u.email||"")}</td>
-          <td>${esc(u.name||u.full_name||"")}</td>
-          <td class="muted" style="font-size:12px;white-space:nowrap">${esc(fmtDate(u.createdAt||u.created_at))}</td>
-          <td>${isSelf
-            ? `<span class="tag" title="You cannot change your own role">${esc(u.role||"member")}</span>`
-            : `<select class="adm-user-role" data-id="${esc(u._id||u.id||"")}" style="font-size:13px;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface)">
-                <option value="member" ${u.role==="member"?"selected":""}>member</option>
-                <option value="admin"  ${u.role==="admin" ?"selected":""}>admin</option>
-              </select>`
-          }</td>
-        </tr>`;
-      }).join("")}
-    </tbody></table></div>`
-    : `<div class="empty" style="margin-top:24px">${ico("user")} No users found.</div>`}`;
+    <div class="ov-card">
+      <div class="ov-head">
+        <div><h2>Users</h2><p class="muted">Everyone who can sign in, with their business and contact details.</p></div>
+        <div class="ov-tools"><span class="ov-total"><b>${list.length}</b> of ${_admUsers.length}</span><button class="icon-btn" onclick="admUsersRefresh()" aria-label="Refresh" title="Refresh">${ico("refresh")}</button></div>
+      </div>
+      <div class="ov-bar">
+        <div class="ov-find" style="margin-left:0;max-width:420px"><span class="si">${ico("search")}</span><input id="adm_user_q" placeholder="Search name, email, phone or company…" value="${esc(_admUsersQ)}" aria-label="Search users"></div>
+        <select id="adm_user_role" aria-label="Filter by role" onchange="admUsersRoleFilter(this.value)"><option value="">All roles</option><option value="member" ${_admUsersRole === "member" ? "selected" : ""}>Members</option><option value="admin" ${_admUsersRole === "admin" ? "selected" : ""}>Admins</option></select>
+      </div>
+      ${list.length ? `<div class="atbl-wrap ov-wrap"><table class="atbl ov-tbl"><thead><tr><th>User</th><th>Company</th><th>Phone</th><th>Membership</th><th>Last sign-in</th><th>Joined</th><th>Role</th><th></th></tr></thead><tbody>
+        ${list.map(u => {
+          const isSelf = u._id === myUid || u.id === myUid;
+          const m = u.member || {};
+          const nm = u.full_name || u.name || m.contact || "";
+          return `<tr>
+            <td><div class="ov-user"><span class="ov-av">${esc(init(nm || u.email))}</span><div><b>${esc(nm || "—")}</b><div class="muted" style="font-size:12.5px;user-select:all">${esc(u.email || "")}</div></div></div></td>
+            <td>${m.company ? `<b>${esc(m.company)}</b><div class="muted" style="font-size:12px">${esc([m.country, m.sector].filter(Boolean).join(" · "))}</div>` : `<span class="muted">No business listing</span>`}</td>
+            <td class="muted" style="white-space:nowrap">${esc(m.phone || "—")}</td>
+            <td>${m.tier ? `<span class="tag plain">${esc(m.tier)}</span>${m.status ? `<span class="tag" style="margin-left:6px">${esc(m.status)}</span>` : ""}` : `<span class="muted">—</span>`}</td>
+            <td class="muted" style="font-size:12.5px;white-space:nowrap">${u.last_login_at ? esc(fmtDate(u.last_login_at)) : "Never"}</td>
+            <td class="muted" style="font-size:12.5px;white-space:nowrap">${esc(fmtDate(u.createdAt || u.created_at))}</td>
+            <td>${isSelf
+              ? `<span class="tag" title="You cannot change your own role">${esc(u.role || "member")}</span>`
+              : `<select class="adm-user-role" data-id="${esc(u._id || u.id || "")}" style="font-size:13px;padding:5px 9px;border-radius:8px;border:1px solid var(--line);background:var(--surface)"><option value="member" ${u.role === "member" ? "selected" : ""}>member</option><option value="admin" ${u.role === "admin" ? "selected" : ""}>admin</option></select>`}</td>
+            <td style="text-align:right"><button class="ov-fbtn" onclick="admUserView('${esc(u._id || u.id || "")}')">${ico("eye")}View</button></td>
+          </tr>`;
+        }).join("")}
+      </tbody></table></div>` : `<div class="empty" style="margin:16px">${ico("user")} No users match.</div>`}
+    </div>`;
 
+  const qi = $("#adm_user_q");
+  if (qi) qi.oninput = e => { _admUsersQ = e.target.value; const pos = e.target.selectionStart; renderAdminUsers(); const n = $("#adm_user_q"); n.focus(); n.setSelectionRange(pos, pos); };
   $$(".adm-user-role").forEach(sel => {
     sel.onchange = async () => {
       const id = sel.dataset.id;
       const ok = await _svc.updateUserRole(id, sel.value);
-      if (ok) { const u = _admUsers.find(x=>(x._id||x.id)===id); if (u) u.role = sel.value; }
+      if (ok) { const u = _admUsers.find(x => (x._id || x.id) === id); if (u) u.role = sel.value; }
     };
   });
 }
 
+/**
+ * Reload the users in the background and redraw without a loading screen.
+ */
+export async function admUsersRefresh() {
+  const btn = $(".ov-tools .icon-btn"); if (btn) btn.classList.add("ov-spin");
+  _admUsers = (await _svc.getUsers({ limit: 200 })) || [];
+  _admUsersLoaded = true;
+  if (state.ADMIN.section === 'users') renderAdminUsers();
+}
+
+/**
+ * Filter users by role.
+ * @param {string} r role
+ */
+export function admUsersRoleFilter(r) { _admUsersRole = r; renderAdminUsers(); }
+
 /* ── Admin Activity (click tracking of members who agreed) ──────────── */
 
 let _admActUser = null, _admActPage = 1, _admActType = "", _admActQ = "";
+
+let _admDet = null;
+const ADM_DET_N = 8;
+/**
+ * Draw one card of the admin member-activity detail ("v" viewed table, "s" searches) at its current page.
+ * @param {string} k "v" or "s"
+ */
+function paintAdmDetail(k) {
+  if (!_admDet) return;
+  const { d, items, pg } = _admDet;
+  const el = $(k === "v" ? "#amv" : "#ams"); if (!el) return;
+  const all = k === "v" ? items : (d.searches || []);
+  const pages = Math.max(1, Math.ceil(all.length / ADM_DET_N));
+  if (pg[k] >= pages) pg[k] = pages - 1;
+  const cur = pg[k], list = all.slice(cur * ADM_DET_N, cur * ADM_DET_N + ADM_DET_N);
+  const pager = all.length > ADM_DET_N ? `<div class="ac-pg" style="padding:10px 18px"><span>${cur * ADM_DET_N + 1}–${Math.min(all.length, cur * ADM_DET_N + ADM_DET_N)} of ${all.length}</span><span><button class="pgb" ${cur <= 0 ? "disabled" : ""} onclick="admDetPage('${k}',-1)" aria-label="Previous">${ico("back")}</button><button class="pgb" ${cur >= pages - 1 ? "disabled" : ""} onclick="admDetPage('${k}',1)" aria-label="Next">${ico("arrow")}</button></span></div>` : "";
+  if (k === "v") {
+    el.innerHTML = `<div class="ov-head"><div><h2>Viewed</h2><p class="muted">Directory and funding listings, newest first.</p></div><span class="ov-total"><b>${all.length}</b></span></div>
+      ${all.length ? `<div class="atbl-wrap ov-wrap"><table class="atbl ov-tbl"><thead><tr><th>Listing</th><th>Type</th><th>Details</th><th>When</th></tr></thead><tbody>${list.map(x => `<tr><td><b>${esc(x.name)}</b></td><td><span class="tag ${x.t === "Funding" ? "gold" : ""}">${x.t}</span></td><td class="muted" style="font-size:13px">${esc([x.kind, x.sector, x.country].filter(Boolean).join(" · ") || "—")}</td><td class="muted" style="font-size:12.5px;white-space:nowrap">${esc(ago(x.at))}</td></tr>`).join("")}</tbody></table></div>${pager}` : `<div class="empty" style="margin:16px">${ico("eye")} Nothing viewed yet.</div>`}`;
+  } else {
+    el.innerHTML = `<div class="ov-head"><div><h2>Searches</h2><p class="muted">What they asked the AI matcher.</p></div><span class="ov-total"><b>${all.length}</b></span></div>
+      ${all.length ? `<ul class="am-ul">${list.map(x => `<li><span class="ac-ic">${ico("search")}</span><div class="ac-tx"><b>${esc(x.intent || "(empty)")}</b><span>${x.goal ? "Looking to " + esc(x.goal) : "—"}</span></div><time>${esc(ago(x.at))}</time></li>`).join("")}</ul>${pager}` : `<div class="empty" style="margin:16px">${ico("search")} No searches yet.</div>`}`;
+  }
+}
+/**
+ * Move a card of the admin member-activity detail to the previous or next page.
+ * @param {string} k "v" or "s"
+ * @param {number} dlt -1 or 1
+ */
+export function admDetPage(k, dlt) { if (!_admDet) return; _admDet.pg[k] = Math.max(0, _admDet.pg[k] + dlt); paintAdmDetail(k); }
 
 /**
  * Load (if needed) and draw the admin activity section.
@@ -1226,32 +1536,50 @@ let _admActUser = null, _admActPage = 1, _admActType = "", _admActQ = "";
 export async function paintAdminActivity() {
   const body = $("#adm_body"); if (!body) return;
   body.innerHTML = `<div class="thinking" role="status" style="margin-top:16px"><div class="radar"><svg viewBox="0 0 44 44" fill="none"><circle cx="22" cy="22" r="20" stroke="var(--line)" stroke-width="2"/><path d="M22 2 a20 20 0 0 1 20 20" stroke="var(--blue-bright)" stroke-width="2.5" stroke-linecap="round"/></svg></div><div><b>Loading activity…</b></div></div>`;
+  const ini = (n) => String(n || "?").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase();
+  const track = (c) => c === "granted" ? `<span class="tr-pill on">On</span>` : c === "withdrawn" || c === "declined" ? `<span class="tr-pill off">Off</span>` : `<span class="tr-pill ask">Not asked yet</span>`;
   if (_admActUser) {
-    const d = await _svc.getUserActivity(_admActUser, { type: _admActType, page: _admActPage, limit: 25 });
+    const d = await _svc.getUserActivity(_admActUser, {});
     if (state.ADMIN.section !== 'activity') return;
     if (!d) { _admActUser = null; return paintAdminActivity(); }
-    const u = d.user || {}, pg = d.pagination || { total: 0, page: 1, pages: 1 };
+    const u = d.user || {}, name = u.company || u.name || u.email || "Member";
+    _admDet = { d, name, u, items: [...(d.members || []).map(x => ({ ...x, t: "Directory" })), ...(d.funding || []).map(x => ({ ...x, t: "Funding" }))].sort((a, b) => b.at - a.at), pg: { v: 0, s: 0 } };
+    const stat = (n, l) => `<div class="am-stat"><b>${n}</b><span>${l}</span></div>`;
     body.innerHTML = `
-      <div class="top" style="margin-top:16px"><div><button class="linkish" onclick="admActBack()">&larr; All members</button>
-        <h2 style="margin:6px 0 0;font-size:22px">${esc(u.company || u.name || u.email || "Member")}</h2>
-        <div class="muted">${esc(u.email || "")}${u.country ? " · " + esc(u.country) : ""}${u.sector ? " · " + esc(u.sector) : ""} · ${d.consent && d.consent.status === "granted" ? "tracking on" : "tracking " + esc((d.consent && d.consent.status) || "not set")}</div></div>
-        <div class="roles">${[["","All"],["Page","Pages"],["Link","Links"],["Button","Buttons"],["View","Member views"]].map(([k,l]) => `<button class="fbtn" aria-pressed="${_admActType === k}" onclick="admActType('${k}')">${l}</button>`).join("")}</div></div>
-      ${d.events.length ? `<div class="atbl-wrap" data-server-paged style="margin-top:12px"><table class="atbl"><thead><tr><th>When</th><th>Type</th><th>What</th><th>Page</th></tr></thead><tbody>${d.events.map(e => `<tr style="cursor:default"><td class="when">${esc(fmtDate(e.at))}</td><td><span class="tag">${esc(e.type)}</span></td><td>${esc(e.label || "")}${e.sector ? ` <span class="muted">· ${esc(e.sector)}${e.country ? ", " + esc(e.country) : ""}</span>` : ""}</td><td class="muted">${esc(e.page || "")}</td></tr>`).join("")}</tbody></table></div>`
-        : `<div class="empty" style="margin-top:16px">${ico("eye")} No activity recorded.</div>`}
-      ${pagerHTML(pg.page, pg.pages, pg.total, pg.limit, "admActPage")}`;
+      <button class="linkish" style="margin-top:14px" onclick="admActBack()">&larr; All members</button>
+      <div class="am-head">
+        <span class="am-av">${esc(ini(name))}</span>
+        <div class="am-id"><h2>${esc(name)}</h2><div class="muted">${esc(u.email || "")}${u.country ? " · " + esc(u.country) : ""}${u.sector ? " · " + esc(u.sector) : ""}</div></div>
+        ${track(d.consent && d.consent.status)}
+        <div class="am-stats">${stat((d.totals && d.totals.members) || 0, "Directory views")}${stat((d.totals && d.totals.funding) || 0, "Funding views")}${stat((d.searches || []).length, "Searches")}</div>
+      </div>
+      <div class="am-cols">
+        <div class="ov-card" id="amv"></div>
+        <div class="ov-card" id="ams"></div>
+      </div>`;
+    paintAdmDetail("v"); paintAdmDetail("s");
     return;
   }
   const r = await _svc.getUserActivitySummary({ q: _admActQ, page: _admActPage, limit: 25 });
   if (state.ADMIN.section !== 'activity') return;
   const pg = r.pagination;
   body.innerHTML = `
-    <div class="top" style="margin-top:16px"><div class="muted"><b>${pg.total}</b> member${pg.total === 1 ? "" : "s"} with recorded activity. Only members who agreed to click tracking appear here.</div>
-      <div class="search" style="max-width:300px"><span class="si">${ico("search")}</span><label class="vh" for="adm_act_q">Search</label><input id="adm_act_q" placeholder="Email, name or company" value="${esc(_admActQ)}"></div></div>
-    ${r.users.length ? `<div class="atbl-wrap" data-server-paged style="margin-top:12px"><table class="atbl"><thead><tr><th>Member</th><th>Company</th><th>Events</th><th>Member views</th><th>Last active</th><th>Consent</th></tr></thead><tbody>${r.users.map(u => `<tr tabindex="0" onclick="admActOpen('${esc(u.user_id)}')" onkeydown="if(event.key==='Enter')admActOpen('${esc(u.user_id)}')"><td><b>${esc(u.name || u.email)}</b><div class="muted" style="font-size:12px">${esc(u.email)}</div></td><td>${esc(u.company)}${u.country ? `<div class="muted" style="font-size:12px">${esc(u.country)}</div>` : ""}</td><td>${u.events}</td><td>${u.views}</td><td class="when">${esc(fmtDate(u.last_at))}</td><td><span class="tag ${u.consent === "granted" ? "green" : ""}">${esc(u.consent || "not set")}</span></td></tr>`).join("")}</tbody></table></div>`
-      : `<div class="empty" style="margin-top:16px">${ico("eye")} No activity recorded yet.</div>`}
-    ${pagerHTML(pg.page, pg.pages, pg.total, pg.limit, "admActPage")}`;
+    <div class="ov-card">
+      <div class="ov-head">
+        <div><h2>Member activity</h2><p class="muted">What each member viewed and searched for. Click a member for details.</p></div>
+        <div class="ov-tools"><span class="ov-total"><b>${pg.total}</b> member${pg.total === 1 ? "" : "s"}</span></div>
+      </div>
+      <div class="ov-bar"><div class="muted" style="font-size:12.5px"><b>Tracking</b> = the member agreed to have their clicks and page views recorded. Searches are always shown.</div><div class="ov-find"><span class="si">${ico("search")}</span><input id="adm_act_q" placeholder="Search email, name or company…" value="${esc(_admActQ)}" aria-label="Search activity"></div></div>
+      ${r.users.length ? `<div class="atbl-wrap ov-wrap" data-server-paged><table class="atbl ov-tbl"><thead><tr><th>Member</th><th>Directory</th><th>Funding</th><th>Searches</th><th>Last active</th><th>Tracking</th><th></th></tr></thead><tbody>${r.users.map(u => `<tr onclick="admActOpen('${esc(u.user_id)}')" style="cursor:pointer">
+          <td><div class="ov-user"><span class="ov-av">${esc(ini(u.company || u.name || u.email))}</span><div><b>${esc(u.company || u.name || u.email)}</b><div class="muted" style="font-size:12.5px">${esc(u.email)}</div></div></div></td>
+          <td>${u.members || 0}</td><td>${u.funding || 0}</td><td>${u.searches || 0}</td>
+          <td class="muted" style="font-size:12.5px;white-space:nowrap">${u.last_at ? esc(ago(u.last_at)) : "—"}</td>
+          <td>${track(u.consent)}</td><td style="text-align:right"><button class="ov-fbtn" onclick="admActOpen('${esc(u.user_id)}')">${ico("eye")}View</button></td></tr>`).join("")}</tbody></table></div>`
+        : `<div class="empty" style="margin:16px">${ico("eye")} No activity recorded yet.</div>`}
+      ${pagerHTML(pg.page, pg.pages, pg.total, pg.limit, "admActPage")}
+    </div>`;
   const qi = $("#adm_act_q");
-  if (qi) { let tm; qi.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { _admActQ = qi.value.trim(); _admActPage = 1; paintAdminActivity().then(() => { const n = $("#adm_act_q"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }); }, 350); }; }
+  if (qi) { let tm; qi.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { _admActQ = qi.value.trim(); _admActPage = 1; paintAdminActivity().then(() => { const n = $("#adm_act_q"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }); }, 300); }; }
 }
 /**
  * Open the detail view for one act record.
@@ -1300,32 +1628,50 @@ export async function paintAdminSubscribers() {
 /**
  * Draw the admin subscribers UI from cached data.
  */
+let _admSubsQ = "";
 function renderAdminSubscribers() {
   const body = $("#adm_body"); if (!body) return;
-  const list = _admSubsTypeFilter ? _admSubs.filter(s=>s.type===_admSubsTypeFilter) : _admSubs;
-  const alerts = _admSubs.filter(s=>s.type==="alerts").length;
-  const newsletter = _admSubs.filter(s=>s.type==="newsletter").length;
+  const typeOf = (s) => s.type || s.subscription_type || "";
+  const q = _admSubsQ.trim().toLowerCase();
+  let list = _admSubsTypeFilter ? _admSubs.filter(s => typeOf(s) === _admSubsTypeFilter) : _admSubs;
+  if (q) list = list.filter(s => String(s.email || "").toLowerCase().includes(q));
+  const alerts = _admSubs.filter(s => typeOf(s) === "alerts").length;
+  const newsletter = _admSubs.filter(s => typeOf(s) === "newsletter").length;
+  const pill = (key, label, n) => `<button class="ov-pill" aria-pressed="${_admSubsTypeFilter === key}" onclick="admSubsFilter('${key}')">${label}<b>${n}</b></button>`;
+  const label = (t) => t === "alerts" ? "News alerts" : t === "newsletter" ? "Newsletter" : "—";
 
   body.innerHTML = `
-    <div class="astat" style="margin-top:16px">
-      <button class="kpi" aria-pressed="${_admSubsTypeFilter===''}" onclick="admSubsFilter('')"><span class="ki">${ico("bell")}</span><div><div class="n">${_admSubs.length}</div><div class="l">All</div></div></button>
-      <button class="kpi" aria-pressed="${_admSubsTypeFilter==='alerts'}" onclick="admSubsFilter('alerts')"><span class="ki" style="color:var(--blue-text)">${ico("bell")}</span><div><div class="n">${alerts}</div><div class="l">News alerts</div></div></button>
-      <button class="kpi" aria-pressed="${_admSubsTypeFilter==='newsletter'}" onclick="admSubsFilter('newsletter')"><span class="ki" style="color:var(--gold-text)">${ico("send")}</span><div><div class="n">${newsletter}</div><div class="l">Newsletter</div></div></button>
-    </div>
-    <div class="top" style="margin-top:12px">
-      <div class="muted"><b>${list.length}</b> subscriber${list.length===1?"":"s"}</div>
-      <button class="btn btn-sm" onclick="_admSubsLoaded=false;paintAdminSubscribers()">${ico("refresh")} Refresh</button>
-    </div>
-    ${list.length ? `<div class="atbl-wrap"><table class="atbl"><thead><tr><th>Email</th><th>Type</th><th>Topics</th><th>Date</th><th></th></tr></thead><tbody>
-      ${list.map(s => `<tr>
-        <td style="user-select:all">${esc(s.email||"")}</td>
-        <td><span class="tag">${esc(s.type||"")}</span></td>
-        <td class="muted" style="font-size:12px">${(s.topics||[]).join(", ")||"—"}</td>
-        <td class="muted" style="font-size:12px;white-space:nowrap">${esc(fmtDate(s.createdAt))}</td>
-        <td><button class="btn btn-sm" style="color:var(--red,#e55)" onclick="admSubsDel('${esc(s._id)}')">${ico("trash")}</button></td>
-      </tr>`).join("")}
-    </tbody></table></div>`
-    : `<div class="empty" style="margin-top:24px">${ico("bell")} No subscribers yet.</div>`}`;
+    <div class="ov-card">
+      <div class="ov-head">
+        <div><h2>Subscribers</h2><p class="muted">People who signed up for news alerts or the monthly newsletter.</p></div>
+        <div class="ov-tools"><span class="ov-total"><b>${list.length}</b> of ${_admSubs.length}</span><button class="icon-btn" onclick="admSubsRefresh()" aria-label="Refresh" title="Refresh">${ico("refresh")}</button></div>
+      </div>
+      <div class="ov-bar">
+        <div class="ov-pills">${pill("", "All", _admSubs.length)}${pill("alerts", "News alerts", alerts)}${pill("newsletter", "Newsletter", newsletter)}</div>
+        <div class="ov-find"><span class="si">${ico("search")}</span><input id="adm_subs_q" placeholder="Search email…" value="${esc(_admSubsQ)}" aria-label="Search subscribers"></div>
+      </div>
+      ${list.length ? `<div class="atbl-wrap ov-wrap"><table class="atbl ov-tbl"><thead><tr><th>Email</th><th>Subscribed to</th><th>Topics</th><th>Signed up</th><th></th></tr></thead><tbody>
+        ${list.map(s => `<tr>
+          <td style="user-select:all"><b>${esc(s.email || "")}</b></td>
+          <td><span class="tag">${esc(label(typeOf(s)))}</span></td>
+          <td>${(s.topics && s.topics.length) ? `<div class="ov-tag-list">${s.topics.map(t => `<span class="tag plain">${esc(t)}</span>`).join("")}</div>` : `<span class="muted">${esc(s.list || "—")}</span>`}</td>
+          <td class="muted" style="font-size:12.5px;white-space:nowrap">${s.createdAt ? esc(fmtDate(s.createdAt)) : "—"}</td>
+          <td style="text-align:right"><button class="ov-del" onclick="admSubsDel('${esc(s._id)}')">${ico("trash")}Remove</button></td>
+        </tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty" style="margin:16px">${ico("bell")} No subscribers ${q || _admSubsTypeFilter ? "match" : "yet"}.</div>`}
+    </div>`;
+  const qi = $("#adm_subs_q");
+  if (qi) qi.oninput = e => { _admSubsQ = e.target.value; const pos = e.target.selectionStart; renderAdminSubscribers(); const n = $("#adm_subs_q"); n.focus(); n.setSelectionRange(pos, pos); };
+}
+
+/**
+ * Reload the subscribers in the background and redraw without a loading screen.
+ */
+export async function admSubsRefresh() {
+  const btn = $(".ov-tools .icon-btn"); if (btn) btn.classList.add("ov-spin");
+  _admSubs = (await _svc.getSubscriptions({ limit: 500 })) || [];
+  _admSubsLoaded = true;
+  if (state.ADMIN.section === 'subscribers') renderAdminSubscribers();
 }
 
 /**
@@ -1333,14 +1679,15 @@ function renderAdminSubscribers() {
  * @param {string} t type/tab key
  */
 export function admSubsFilter(t) { _admSubsTypeFilter = t; renderAdminSubscribers(); }
+
 /**
- * Delete a subs record (the API call asks the admin to confirm first).
+ * Remove one subscriber after a centered confirmation popup.
  * @param {string} id record id
  */
 export async function admSubsDel(id) {
-  if (!confirm("Remove this subscriber?")) return;
+  if (!(await confirmBox({ title: "Remove this subscriber?", message: "They will stop receiving emails from you.", confirmText: "Remove" }))) return;
   const ok = await _svc.deleteSubscription(id);
-  if (ok) { _admSubs = _admSubs.filter(s=>s._id!==id); renderAdminSubscribers(); }
+  if (ok) { _admSubs = _admSubs.filter(s => s._id !== id); renderAdminSubscribers(); }
 }
 
 /* ── Admin Contact ───────────────────────────────────────────────────── */
@@ -1371,48 +1718,92 @@ export async function paintAdminContact() {
 }
 
 /**
- * Draw the admin contact UI from cached data.
+ * Draw the admin contact-messages UI from cached data.
  */
+let _admContactQ = "";
 function renderAdminContact() {
   const body = $("#adm_body"); if (!body) return;
-  const list = _admContactStatusFilter ? _admContact.filter(c=>c.status===_admContactStatusFilter) : _admContact;
+  const q = _admContactQ.trim().toLowerCase();
+  let list = _admContactStatusFilter ? _admContact.filter(c => c.status === _admContactStatusFilter) : _admContact;
+  if (q) list = list.filter(c => JSON.stringify([c.name, c.email, c.subject, c.message]).toLowerCase().includes(q));
   const counts = {};
-  CONTACT_STATUSES.forEach(s=>counts[s]=_admContact.filter(c=>c.status===s).length);
+  CONTACT_STATUSES.forEach(s => counts[s] = _admContact.filter(c => c.status === s).length);
+  const pill = (key, label, n, dot) => `<button class="ov-pill" aria-pressed="${_admContactStatusFilter === key}" onclick="admContactFilter('${key}')">${dot ? `<i class="ov-dot" style="background:${dot}"></i>` : ""}${label}<b>${n}</b></button>`;
 
   body.innerHTML = `
-    <div class="astat" style="margin-top:16px">
-      <button class="kpi" aria-pressed="${_admContactStatusFilter===''}" onclick="admContactFilter('')"><span class="ki">${ico("send")}</span><div><div class="n">${_admContact.length}</div><div class="l">All</div></div></button>
-      ${CONTACT_STATUSES.map(s=>`<button class="kpi" aria-pressed="${_admContactStatusFilter===s}" onclick="admContactFilter('${s}')"><span class="ki" style="${CONTACT_STATUS_COLOR[s]||""}">${ico(s==="new"?"inbox":s==="read"?"check":"send")}</span><div><div class="n">${counts[s]||0}</div><div class="l">${s.charAt(0).toUpperCase()+s.slice(1)}</div></div></button>`).join("")}
-    </div>
-    <div class="top" style="margin-top:12px">
-      <div class="muted"><b>${list.length}</b> message${list.length===1?"":"s"}</div>
-      <button class="btn btn-sm" onclick="_admContactLoaded=false;paintAdminContact()">${ico("refresh")} Refresh</button>
-    </div>
-    ${list.length ? `<div class="atbl-wrap"><table class="atbl"><thead><tr><th>Date</th><th>Name</th><th>Email</th><th>Subject</th><th>Message</th><th>Status</th></tr></thead><tbody>
-      ${list.map(c => `<tr>
-        <td class="muted" style="font-size:12px;white-space:nowrap">${esc(fmtDate(c.createdAt))}</td>
-        <td><b>${esc(c.name||"")}</b></td>
-        <td style="user-select:all;font-size:13px">${esc(c.email||"")}</td>
-        <td class="muted" style="font-size:13px">${esc(c.subject||"")}</td>
-        <td class="muted" style="font-size:13px;max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(c.message||"")}">${esc(c.message||"—")}</td>
-        <td><select class="adm-contact-status" data-id="${esc(c._id)}" style="font-size:13px;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);${CONTACT_STATUS_COLOR[c.status]||""}">
-          ${CONTACT_STATUSES.map(s=>`<option value="${s}" ${c.status===s?"selected":""}>${s}</option>`).join("")}
-        </select></td>
-      </tr>`).join("")}
-    </tbody></table></div>`
-    : `<div class="empty" style="margin-top:24px">${ico("send")} No contact messages ${_admContactStatusFilter?"with that status":""} yet.</div>`}`;
+    <div class="ov-card">
+      <div class="ov-head">
+        <div><h2>Contact messages</h2><p class="muted">Messages sent through the Contact page. Reply here and the email goes out under your name.</p></div>
+        <div class="ov-tools"><span class="ov-total"><b>${list.length}</b> of ${_admContact.length}</span><button class="icon-btn" onclick="admContactRefresh()" aria-label="Refresh" title="Refresh">${ico("refresh")}</button></div>
+      </div>
+      <div class="ov-bar">
+        <div class="ov-pills">${pill("", "All", _admContact.length, "")}${pill("new", "New", counts.new || 0, "#2563eb")}${pill("read", "Read", counts.read || 0, "#94a3b8")}${pill("replied", "Replied", counts.replied || 0, "#16a34a")}</div>
+        <div class="ov-find"><span class="si">${ico("search")}</span><input id="adm_contact_q" placeholder="Search name, email, message…" value="${esc(_admContactQ)}" aria-label="Search messages"></div>
+      </div>
+      ${list.length ? `<div class="atbl-wrap ov-wrap"><table class="atbl ov-tbl"><thead><tr><th>From</th><th>Subject</th><th>Message</th><th>Received</th><th>Status</th><th></th></tr></thead><tbody>
+        ${list.map(c => `<tr>
+          <td><b>${esc(c.name || "")}</b><div class="muted" style="font-size:12.5px;user-select:all">${esc(c.email || "")}</div></td>
+          <td class="muted" style="font-size:13.5px;max-width:200px">${esc(c.subject || "—")}</td>
+          <td class="muted" style="font-size:13.5px;max-width:280px"><div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(c.message || "—")}</div></td>
+          <td class="muted" style="font-size:12.5px;white-space:nowrap">${c.createdAt ? esc(fmtDate(c.createdAt)) : "—"}</td>
+          <td><span class="tag" style="${CONTACT_STATUS_COLOR[c.status] || ""}">${esc(c.status || "new")}</span></td>
+          <td style="text-align:right"><button class="ov-fbtn" onclick="admContactReply('${esc(c._id)}')">${ico("send")}${c.status === "replied" ? "View / reply again" : "Reply"}</button></td>
+        </tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty" style="margin:16px">${ico("send")} No contact messages ${_admContactStatusFilter || q ? "match" : "yet"}.</div>`}
+    </div>`;
+  const qi = $("#adm_contact_q");
+  if (qi) qi.oninput = e => { _admContactQ = e.target.value; const pos = e.target.selectionStart; renderAdminContact(); const n = $("#adm_contact_q"); n.focus(); n.setSelectionRange(pos, pos); };
+}
 
-  $$(".adm-contact-status").forEach(sel => {
-    sel.onchange = async () => {
-      const id = sel.dataset.id;
-      const ok = await _svc.updateContactStatus(id, sel.value);
-      if (ok) {
-        const m = _admContact.find(c=>c._id===id);
-        if (m) m.status = sel.value;
-        sel.style.cssText = `font-size:13px;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);${CONTACT_STATUS_COLOR[sel.value]||""}`;
-      }
-    };
-  });
+/**
+ * Reload the messages in the background and redraw without a loading screen.
+ */
+export async function admContactRefresh() {
+  const btn = $(".ov-tools .icon-btn"); if (btn) btn.classList.add("ov-spin");
+  _admContact = (await _svc.getContactMessages({ limit: 200 })) || [];
+  _admContactLoaded = true;
+  if (state.ADMIN.section === 'contact') renderAdminContact();
+}
+
+/**
+ * Open the reply popup for one contact message. The mail is sent from the server under the signed-in admin's name.
+ * @param {string} id message id
+ */
+export function admContactReply(id) {
+  const c = _admContact.find(x => x._id === id); if (!c) return;
+  const me = (LocalStorage.userDetails && LocalStorage.userDetails.email) || (state.USER && state.USER.email) || "your admin account";
+  const old = $("#rpOv"); if (old) old.remove();
+  const ov = document.createElement("div"); ov.className = "fe-ov"; ov.id = "rpOv";
+  ov.innerHTML = `<div class="fe-card rp-card" role="dialog" aria-modal="true" aria-label="Reply to message">
+    <div class="fe-head"><div><h2>Reply to ${esc(c.name || "message")}</h2><p class="muted" style="margin:2px 0 0;font-size:13.5px">To ${esc(c.email || "")}${c.subject ? " · " + esc(c.subject) : ""}</p></div><button type="button" class="fe-x" aria-label="Close">×</button></div>
+    <div class="rp-orig"><span class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em">Their message · ${c.createdAt ? esc(fmtDate(c.createdAt)) : ""}</span><div style="margin-top:4px;white-space:pre-wrap">${esc(c.message || "")}</div></div>
+    ${c.reply_message ? `<div class="rp-orig" style="background:var(--green-soft,#e7f6ec)"><span class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em">Last reply${c.replied_by ? " by " + esc(c.replied_by) : ""}${c.replied_at ? " · " + esc(fmtDate(c.replied_at)) : ""}</span><div style="margin-top:4px;white-space:pre-wrap">${esc(c.reply_message)}</div></div>` : ""}
+    <p class="muted rp-from">Sent from your account: <b>${esc(me)}</b>. Replies from ${esc(c.name || "them")} come back to this address.</p>
+    <div class="field"><label for="rp_msg">Your reply <span class="req">*</span></label><textarea id="rp_msg" maxlength="3000" placeholder="Write your reply…"></textarea><div class="err-msg">Write a reply first</div></div>
+    <div class="fe-foot"><button type="button" class="btn btn-ghost" id="rp_cancel">Cancel</button><button type="button" class="btn btn-primary" id="rp_send">${ico("send")} Send reply</button></div>
+  </div>`;
+  document.body.appendChild(ov); document.body.style.overflow = "hidden";
+  const key = e => { if (e.key === "Escape") close(); };
+  const close = () => { ov.remove(); document.body.style.overflow = ""; document.removeEventListener("keydown", key); };
+  document.addEventListener("keydown", key);
+  ov.onclick = e => { if (e.target === ov) close(); };
+  ov.querySelector(".fe-x").onclick = close;
+  ov.querySelector("#rp_cancel").onclick = close;
+  const ta = ov.querySelector("#rp_msg"); ta.focus();
+  ov.querySelector("#rp_send").onclick = async () => {
+    const msg = ta.value.trim();
+    const err = ov.querySelector(".err-msg");
+    if (msg.length < 2) { err.style.display = "block"; ta.focus(); return; }
+    err.style.display = "none";
+    const btn = ov.querySelector("#rp_send"); btn.disabled = true; btn.textContent = "Sending…";
+    const r = await _svc.replyContact(id, msg);
+    if (r) {
+      Object.assign(c, r.record || { status: "replied", reply_message: msg });
+      close();
+      toast("Reply sent", `Emailed to ${c.email}.`);
+      renderAdminContact();
+    } else { btn.disabled = false; btn.innerHTML = `${ico("send")} Send reply`; }
+  };
 }
 
 /**

@@ -1,11 +1,13 @@
 /* eslint-disable */
 /* My activity (browser only). Pages opened and clicks are kept in this browser (utils/activity.js);
    "recently viewed", introductions and deals come from the existing member APIs. */
-import { NOTICE_VERSION, consentOf, consentState, currentUser, interests, myActivity, pageTitle, pullActivity, userCompany } from '../../utils/activity.js';
+import { NOTICE_VERSION, flushActivity, consentOf, consentState, currentUser, interests, myActivity, pageTitle, pullActivity, userCompany } from '../../utils/activity.js';
 import { esc, fmtDate, fmtShort, ico } from '../../utils/helpers.js';
 import { pageHead } from '../../components/Page/Page.js';
 import { route } from '../../utils/router.js';
 import useServices from '../Dashboard/hooks/useServices.js';
+import APIRequest from '../../utils/APIRequest.js';
+import ConfigAPIURL from '../../config/ConfigAPIURL.js';
 
 const _svc = useServices();
 let ACT_FILTER="all";
@@ -67,35 +69,84 @@ export function setActFilter(k){ACT_FILTER=k;ACT_PAGE=1;paintActCard();}
  */
 export function setActPage(n){ACT_PAGE=n;paintActCard();const c=document.getElementById("act_card");if(c)c.scrollIntoView({block:"nearest",behavior:"smooth"});}
 /**
+ * Short "2 h ago" style time.
+ * @param {number} t timestamp (ms)
+ * @returns {string}
+ */
+export function ago(t){
+  if(!t)return "";
+  const m=Math.max(0,Math.round((Date.now()-t)/60000));
+  if(m<1)return "just now";if(m<60)return m+" min ago";
+  const h=Math.round(m/60);if(h<24)return h+" h ago";
+  const d=Math.round(h/24);if(d<7)return d+" d ago";
+  return fmtShort(t);
+}
+let ACT_SUM={members:[],funding:[],searches:[]};
+const ACT_PG={members:0,funding:0,searches:0};
+const ACT_N=5;
+/**
+ * HTML of one card (directory, funding or searches) at its current page.
+ * @param {string} key members | funding | searches
+ * @returns {string}
+ */
+function actBoxHTML(key){
+  const ini=n=>String(n||"?").trim().split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase();
+  const titles={members:"Directory",funding:"Funding",searches:"Searches"};
+  const empty={members:["building","#/directory","Browse directory","No directory listings viewed yet."],funding:["coins","#/funding","Browse funding","No funding listings viewed yet."],searches:["search","#/search","Try the AI matcher","No searches yet."]}[key];
+  const all=ACT_SUM[key]||[];
+  const pages=Math.max(1,Math.ceil(all.length/ACT_N));
+  if(ACT_PG[key]>=pages)ACT_PG[key]=pages-1;
+  const cur=ACT_PG[key],list=all.slice(cur*ACT_N,cur*ACT_N+ACT_N);
+  const li=key==="searches"
+    ?list.map(x=>`<li><span class="ac-ic">${ico("search")}</span><div class="ac-tx"><b>${esc(x.intent||"(empty search)")}</b><span>${x.goal?"Looking to "+esc(x.goal):"—"}</span></div><time>${esc(ago(x.at))}</time></li>`)
+    :list.map(m=>`<li><span class="ac-av">${esc(ini(m.name))}</span><div class="ac-tx"><b>${esc(m.name)}</b><span>${esc([m.kind,m.sector,m.country].filter(Boolean).join(" · ")||"—")}</span></div><time>${esc(ago(m.at))}</time></li>`);
+  const body=all.length?`<ul class="ac-ul">${li.join("")}</ul>`:`<div class="ac-empty">${ico(empty[0])}<p>${empty[3]}</p><button class="btn btn-sm" onclick="go('${empty[1]}')">${empty[2]}</button></div>`;
+  const pager=all.length>ACT_N?`<div class="ac-pg" data-no-track><span>${cur*ACT_N+1}–${Math.min(all.length,cur*ACT_N+ACT_N)} of ${all.length}</span><span><button class="pgb" ${cur<=0?"disabled":""} onclick="actCardPage('${key}',-1)" aria-label="Previous">${ico("back")}</button><button class="pgb" ${cur>=pages-1?"disabled":""} onclick="actCardPage('${key}',1)" aria-label="Next">${ico("arrow")}</button></span></div>`:"";
+  return `<header><h2>${titles[key]}</h2>${all.length?`<span class="ac-n">${all.length}</span>`:""}</header>${body}${pager}`;
+}
+/**
+ * Move one card to the previous or next page.
+ * @param {string} key members | funding | searches
+ * @param {number} d -1 or 1
+ */
+export function actCardPage(key,d){ACT_PG[key]=Math.max(0,ACT_PG[key]+d);const el=document.getElementById("acb_"+key);if(el)el.innerHTML=actBoxHTML(key);}
+/**
+ * The member's own view: three cards (directory, funding, searches) with their own pages.
+ * @param {{members:object[],funding:object[],searches:object[]}} sum summary data
+ * @returns {string}
+ */
+export function activitySummaryHTML(sum){
+  ACT_SUM={members:sum.members||[],funding:sum.funding||[],searches:sum.searches||[]};
+  ACT_PG.members=ACT_PG.funding=ACT_PG.searches=0;
+  return `<div class="ac-grid">${["members","funding","searches"].map(k=>`<section class="ac-card" id="acb_${k}">${actBoxHTML(k)}</section>`).join("")}</div>`;
+}
+/**
+ * Merge the server summary with what this browser saw, newest first, without repeats.
+ * @param {object} srv server summary
+ * @returns {object}
+ */
+function mergedSummary(srv){
+  const act=myActivity().filter(e=>e.type==="View");
+  const local=(re)=>act.filter(e=>re.test(e.page||"")).map(e=>({name:e.label,sector:e.sector||"",country:e.country||"",kind:e.goal||"",at:e.at,page:e.page}));
+  const merge=(a,b)=>{const seen=new Set(),out=[];[...(a||[]),...b].sort((x,y)=>y.at-x.at).forEach(v=>{const k=String(v.name||"").toLowerCase();if(!k||seen.has(k))return;seen.add(k);out.push(v);});return out.slice(0,60);};
+  return {members:merge(srv.members,local(/^#\/member/)),funding:merge(srv.funding,local(/^#\/deal/)),searches:srv.searches||[]};
+}
+/**
  * Render the activity page into the app container.
  * @param {HTMLElement} app mount node (#app)
  */
 export async function viewActivity(app){
   app.innerHTML=`<section><div class="wrap"><div class="loading-shimmer" style="height:260px;border-radius:12px;margin-top:24px"></div></div></section>`;
-  const [intros,deals,viewed]=await Promise.all([_svc.getMyIntros(),_svc.getMyDeals(),_svc.getRecentlyViewed(),pullActivity(true)]);
+  await pullActivity(true);
+  try{await flushActivity();}catch(e){}
+  let srv={};
+  try{const r=await APIRequest.request("GET",ConfigAPIURL.myActivitySummary,"");if(r&&r.data&&r.data.responseCode===100)srv=r.data;}catch(e){}
   const USER=currentUser()||{};
-  const cs=consentState(USER),act=myActivity(),pages=act.filter(e=>e.type==="Page"),clicks=act.filter(e=>e.type==="Link"||e.type==="Button");
-  const days=[];const now=new Date();now.setHours(0,0,0,0);for(let i=13;i>=0;i--){const d=new Date(now.getTime()-i*864e5);days.push({d,n:act.filter(e=>{const x=new Date(e.at);x.setHours(0,0,0,0);return x.getTime()===d.getTime();}).length});}
-  const maxD=Math.max(1,...days.map(d=>d.n));const active=new Set(act.map(e=>new Date(e.at).toDateString())).size;
-  const INT=interests();ACT_PAGE=1;
-  app.innerHTML=`${pageHead(esc(userCompany(USER)),"My activity.","What you have done on WorldTradeAccess. It is saved with your account and used to improve the matches we suggest for you.")}
+  const cs=consentState(USER);
+  app.innerHTML=`${pageHead(esc(userCompany(USER)),"My activity.","The companies, funding and searches you looked at. We use them to improve the matches we suggest for you.")}
   <section><div class="wrap">
-    <div class="act-state ${cs==="granted"?"on":""}" data-no-track><span class="pstate ${cs==="granted"?"on":""}"><i></i>${cs==="granted"?`Click tracking is on, since ${fmtShort(consentOf(USER).at)}`:"Click tracking is off"}</span>
-      <span class="act-btns">${cs==="granted"?`<button class="btn btn-sm" onclick="dashConsent('withdrawn')">Stop tracking</button>`:`<button class="btn btn-sm btn-primary" onclick="dashConsent('granted')">Agree to click tracking</button>`}${act.length?`<button class="btn btn-sm" onclick="downloadActivity()">Download</button><button class="btn btn-sm" onclick="deleteMyActivity()">Delete my activity</button>`:""}<a class="linkish" href="#/privacy">Read the notice</a></span></div>
-    <div class="kpi-row">
-      ${[["eye","Pages opened",pages.length],["compass","Clicks",clicks.length],["bell","Active days",active],["sparkle","Companies viewed",viewed.length],["handshake","Introductions sent",intros.length],["briefcase","Active deals",deals.length]].map(([i,l,n])=>`<div class="kpi"><span class="ki">${ico(i)}</span><div><div class="n">${n}</div><div class="l">${l}</div></div></div>`).join("")}
-    </div>
-    ${act.length?`
-    <div class="card" style="margin-bottom:16px"><h2 class="dt">Activity over the last 14 days</h2>
-      <div class="cols" role="img" aria-label="Actions per day for the last 14 days. ${days.map(d=>`${d.d.getDate()}/${d.d.getMonth()+1}: ${d.n}`).join(", ")}">${days.map(d=>`<div class="col" data-tip="${fmtShort(d.d.getTime())}: ${d.n} action${d.n===1?"":"s"}"><span class="colv">${d.n||""}</span><i style="--h:${(d.n/maxD*100).toFixed(1)}%"></i><small>${d.d.getDate()}</small></div>`).join("")}</div></div>
-    <div class="two" style="gap:16px;margin-bottom:16px">
-      <div class="card"><h2 class="dt">Pages you open most</h2>${barList(countBy(pages,e=>pageTitle(e.page)))}</div>
-      <div class="card"><h2 class="dt">What you click most</h2>${barList(countBy(clicks,e=>e.label))}</div>
-    </div>
-    <div class="card" style="margin-bottom:16px"><div class="dh"><h2>What we think you are interested in</h2><button class="linkish" onclick="go('#/dashboard')">See your matches</button></div>${INT.total?`<div class="two" style="gap:16px"><div><h3 class="dt" style="font-size:16px">Sectors</h3>${barList(INT.sectors.slice(0,5))}</div><div><h3 class="dt" style="font-size:16px">Countries</h3>${barList(INT.countries.slice(0,5))}</div></div>`:`<p class="muted" style="margin:0">Open a few member pages and your favourite sectors and countries will show here. They are used to rank your best matches.</p>`}</div>
-    ${viewed.length?`<div class="card" style="margin-bottom:16px"><div class="dh"><h2>Companies you recently viewed</h2><button class="linkish" onclick="go('#/directory')">Browse directory</button></div>${viewed.slice(0,8).map(m=>`<button class="list-row" style="width:100%;background:none;border:none;cursor:pointer;text-align:left;color:var(--text)" onclick="go('#/member/${esc(m._id||m.id)}')"><span class="ic">${ico("eye")}</span><div style="flex:1;min-width:0"><b>${esc(m.company_name||m.name)}</b><div class="muted">${esc(m.country_name||m.country||"")} · ${esc(m.sector||"")}</div></div></button>`).join("")}</div>`:""}
-    <div class="card" id="act_card">${actCardHTML()}</div>
-`:`<div class="empty">${cs==="granted"?"Nothing recorded yet. Your activity will appear here as you use the site.":"Agree to click tracking to see the pages you open and what you click here. The companies you view, your introductions and your deals are counted above either way."}</div>`}
+    <div class="act-state ${cs==="granted"?"on":""}" data-no-track><span class="pstate ${cs==="granted"?"on":""}"><i></i>${cs==="granted"?`Tracking is on, since ${fmtShort(consentOf(USER).at)}`:"Tracking is off"}</span>
+      <span class="act-btns">${cs==="granted"?`<button class="btn btn-sm" onclick="dashConsent('withdrawn')">Stop tracking</button>`:`<button class="btn btn-sm btn-primary" onclick="dashConsent('granted')">Agree to tracking</button>`}<button class="btn btn-sm" onclick="downloadActivity()">Download</button><button class="btn btn-sm" onclick="deleteMyActivity()">Delete my activity</button><button class="linkish" onclick="go('#/privacy')">Read the notice</button></span></div>
+    ${cs==="granted"?activitySummaryHTML(mergedSummary(srv)):`<div class="empty">Agree to tracking to see the companies, funding and searches you looked at here.</div>`}
   </div></section>`;
 }
-

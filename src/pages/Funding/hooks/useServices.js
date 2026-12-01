@@ -38,7 +38,6 @@ function useServices() {
       );
       const d = response?.data;
       if (d?.responseCode === 100 ) {
-        publishNotification("Listing published!", "success");
         return d.result || true;
       }
       publishNotification(d?.message || "Could not publish listing.", "error");

@@ -4,6 +4,7 @@ import { POSTER } from '../../constant/images.js';
 import { esc, ico, img, imgTag } from '../../utils/helpers.js';
 import { go } from '../../utils/router.js';
 import { state } from '../../utils/state.js';
+import LocalStorage from '../../config/LocalStorage.js';
 
 /* Shared fragments for the static pages and the home explorer. */
 export function bgVideo(){return `<video data-bg muted loop playsinline preload="auto" poster="${POSTER.hero}" aria-hidden="true"></video>`;}
@@ -17,10 +18,31 @@ export function bgVideo(){return `<video data-bg muted loop playsinline preload=
 export function pageHead(k,h,s){return `<section><div class="wrap"><span class="kicker">${k}</span><h1 class="page-h">${h}</h1><p class="page-sub">${s}</p></div></section>`;}
 
 /**
+ * True when a member is logged in.
+ * @returns {boolean}
+ */
+export function isMemberIn(){return !!state.USER||LocalStorage.isLoggedIn();}
+
+/**
+ * Listing call-to-action button: "Create your listing" for guests, "View your listing" once logged in.
+ * @param {string} [cls] button class
+ * @returns {string}
+ */
+export function listingCtaBtn(cls=""){
+  if(!isMemberIn())return `<button class="${cls}" onclick="go('#/register')">Create your listing</button>`;
+  return `<button class="${cls}" onclick="openMyListing()">View your listing</button>`;
+}
+
+/**
  * Closing call-to-action section HTML.
  * @returns {string}
  */
-export function closerHTML(){return `<div class="cv">${bgVideo()}<div class="wrap"><h2 class="rvh">List what you seek. Let the right partners find you.</h2><p>Start with a free listing. It takes one short statement.</p><div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button class="btn" onclick="go('#/register')">Create your listing</button><button class="btn ghost" onclick="go('#/contact')">Contact the chamber</button></div></div></div>`;}
+export function closerHTML(){
+  const inn=isMemberIn();
+  const h=inn?"Keep your listing sharp. Let the right partners find you.":"List what you seek. Let the right partners find you.";
+  const p=inn?"See your matches and manage your listing from your dashboard.":"Start with a free listing. It takes one short statement.";
+  return `<div class="cv">${bgVideo()}<div class="wrap"><h2 class="rvh">${h}</h2><p>${p}</p><div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">${listingCtaBtn("btn")}<button class="btn ghost" onclick="go('#/contact')">Contact the chamber</button></div></div></div>`;
+}
 
 /**
  * Audience tab bar HTML with the current tab marked.

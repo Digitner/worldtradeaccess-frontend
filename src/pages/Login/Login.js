@@ -4,10 +4,11 @@ import useServices from './hooks/useServices.js';
 import { $, esc, ico } from '../../utils/helpers.js';
 import { go } from '../../utils/router.js';
 import { state } from '../../utils/state.js';
-import { applyConsentFromForm, consentBlock } from '../../utils/activity.js';
+import { applyConsentFromForm, askConsent, syncConsent } from '../../utils/activity.js';
 import { decorateForm, validators, validateField, FIELD_KIND } from '../../utils/fields.js';
 import { loginStart, loginWithPassword, verifyLoginOtp, resendOtp } from '../../utils/authApi.js';
 import { rememberReturnTo, takeReturnTo, takeSessionNotice } from '../../utils/session.js';
+import { curHash } from '../../utils/nav.js';
 
 /**
  * Finish a successful login: load the full profile, apply consent, and send the person back to the page they
@@ -21,6 +22,7 @@ async function finishLogin(user, getMe) {
   const full = await getMe();
   if (full) state.USER = full;
   applyConsentFromForm("l_consent", "Login form");
+  if ((await syncConsent()) === "unset") await askConsent();
   toast("Logged in", "Welcome back.");
   go(takeReturnTo(state.USER?.role === "admin" ? "#/admin" : "#/dashboard"));
 }
@@ -40,7 +42,7 @@ async function finishLogin(user, getMe) {
 export function viewLogin(app, note, opts) {
   const admin = !!(opts && opts.admin);
   if (admin) return viewCodeLogin(app, note, true);
-  rememberReturnTo(location.hash); // lets a successful login land back on the page that asked for it
+  rememberReturnTo(curHash()); // lets a successful login land back on the page that asked for it
   const expiredNote = takeSessionNotice();
   app.innerHTML = `
   <section><div class="wrap narrow auth">
@@ -48,7 +50,7 @@ export function viewLogin(app, note, opts) {
     <h1 class="page-h">Log in.</h1>
     <p class="page-sub">${esc(expiredNote || note || "Access your dashboard, listings and matches.")}</p>
     ${expiredNote ? `<div class="notice-expired" role="alert">${esc(expiredNote)}</div>` : ""}
-    <form class="card" style="margin-top:20px" id="loginForm" novalidate>
+    <form class="card" style="margin-top:20px" id="loginForm" novalidate autocomplete="off">
       <div class="field">
         <label for="l_email">${ico("mail")}Email</label>
         <input id="l_email" type="email" placeholder="you@company.com" autocomplete="email" value="${esc(state.USER ? state.USER.email || "" : "")}">
@@ -56,7 +58,7 @@ export function viewLogin(app, note, opts) {
       </div>
       <div class="field" id="pw_wrap" style="margin-top:14px;display:none">
         <label for="l_password">${ico("lock")}Password</label>
-        <input id="l_password" type="password" placeholder="Your password" autocomplete="current-password">
+        <input id="l_password" type="password" placeholder="Type your password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
         <div class="err-msg">Enter your password</div>
         <button type="button" class="linkish" id="forgotLink" style="font-size:13px;align-self:flex-start">Forgot password?</button>
       </div>
@@ -71,7 +73,6 @@ export function viewLogin(app, note, opts) {
           <button type="button" class="linkish" id="resendOtpBtn" style="font-size:13px">Resend</button>
         </p>
       </div>
-      ${consentBlock("l_consent", "If you leave it unticked you can still log in as normal.")}
       <button class="btn btn-primary btn-block" id="loginBtn" type="submit" style="margin-top:20px">${ico("arrow-right")} Continue</button>
       <p class="muted" style="text-align:center;margin-top:12px"><button type="button" class="linkish" id="changeEmail" style="display:none">Use a different email</button></p>
       <p class="muted" style="text-align:center;margin-top:6px">No account yet? <button type="button" class="linkish" onclick="go('#/register')">Become a member</button></p>
@@ -101,9 +102,24 @@ export function viewLogin(app, note, opts) {
     $("#l_email").readOnly = s !== "email"; // email is fixed once the next step is showing
     $("#changeEmail").style.display = s === "email" ? "none" : "";
     $("#loginBtn").innerHTML = s === "email" ? `${ico("arrow-right")} Continue` : s === "password" ? `${ico("lock")} Log in` : `${ico("check")} Verify &amp; log in`;
-    if (s === "password") setTimeout(() => $("#l_password")?.focus(), 50);
+    if (s === "password") { $("#l_password").value = ""; setTimeout(() => $("#l_password")?.focus(), 50); } // never carry over a browser-filled value
     if (s === "otp") setTimeout(() => $("#l_otp")?.focus(), 50);
   };
+
+  // Unknown email: one toast with a progress bar on this page. When the bar ends we go to sign-up;
+  // editing the email, leaving the page or going back cancels it.
+  let newToast = null;
+  const clearNewNote = () => { if (newToast) { newToast.close(); newToast = null; } };
+  const showNewAccountNote = (email) => {
+    clearNewNote();
+    const dest = `#/register?email=${encodeURIComponent(email)}`;
+    newToast = toast("No account found", "Please create an account first. Taking you to sign up…", false, {
+      duration: 4500,
+      onDone: () => { newToast = null; if (curHash().startsWith("#/login")) go(dest); },
+    });
+  };
+  $("#l_email").addEventListener("input", clearNewNote);
+  window.addEventListener("hashchange", clearNewNote, { once: true });
 
   $("#forgotLink").onclick = () => go("#/forgot");
   $("#changeEmail").onclick = () => { $("#l_password").value = ""; $("#l_otp").value = ""; setStep("email"); $("#l_email").focus(); };
@@ -128,7 +144,11 @@ export function viewLogin(app, note, opts) {
       const r = await loginStart(pendingEmail);
       btn.disabled = false;
       if (!r.ok) { setStep("email"); toast("Error", r.message || "Could not check this email.", false); return; }
-      if (r.status === "new") { setStep("email"); toast("No account found", "Please create an account first.", false); go(`#/register?email=${encodeURIComponent(pendingEmail)}`); return; }
+      if (r.status === "new") {
+        setStep("email");
+        showNewAccountNote(pendingEmail);
+        return;
+      }
       if (r.status === "code") {
         // Old account without a password: no password box. A code was just emailed; the "set password" popup follows the login.
         $("#otpHelp").firstChild.textContent = "We emailed you a 6-digit code. After logging in you will be asked to set a password. ";
