@@ -29,6 +29,10 @@ const APIRequest = {
     // the real message, instead of wiping storage and bouncing the person back to the login screen.
     const isAuthCall = String(url).includes("/api/auth/");
     const hadSession = !!(config?.headers?.authtoken);
+    if (!isAuthCall && hadSession && (response?.data?.reason === "role_changed" || response?.reason === "role_changed")) {
+      await expireSession("role_changed");
+      return;
+    }
     if (!isAuthCall && hadSession && (response?.data?.responseCode === 118 || response?.responseCode === 118)) {
       const refreshed = await this.refreshToken();
       if (refreshed) {

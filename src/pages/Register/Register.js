@@ -24,7 +24,7 @@ export function viewRegister(app) {
   const preEmail = params.get("email") || "";
   rememberReturnTo(params.get("next") || ""); // optional ?next=#/page
 
-  let tier = "open", goal = "sell", _imageFile = null, _imageUrl = null;
+  let tier = "open", goal = "sell", _imageFile = null, _imageUrl = null, _coverFile = null, _galFiles = [];
   let step = "email"; // "email" | "otp" | "profile"
 
   app.innerHTML = `
@@ -85,6 +85,28 @@ export function viewRegister(app) {
               <input id="reg_img_file" type="file" accept="image/*" style="display:none">
               <div id="reg_img_status" class="muted" style="margin-top:5px;font-size:13px">JPG, PNG or WebP · max 5 MB</div>
             </div>
+          </div>
+        </div>
+        <div class="field full" style="margin-bottom:20px">
+          <span class="flabel">${ico("image")}Cover / banner image <span class="muted" style="font-weight:400">(optional)</span></span>
+          <div class="rm-wrap cover">
+            <div id="reg_cover_preview" class="cover-banner cover-edit" style="border-radius:10px;background:var(--surface-2);border:2px dashed var(--line);overflow:hidden;margin-top:8px;display:flex;align-items:center;justify-content:center;color:var(--text-soft)"><div style="text-align:center">${ico("image")}<div style="font-size:13px;margin-top:4px">No cover image</div></div></div>
+            <button type="button" class="rm-x" id="reg_cover_rm" aria-label="Remove cover image" title="Remove cover" hidden>×</button>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+            <label for="reg_cover_file" class="btn btn-sm btn-ghost" style="cursor:pointer;display:inline-flex;gap:6px;align-items:center">${ico("file")} Choose cover</label>
+            <input id="reg_cover_file" type="file" accept="image/*" style="display:none">
+            <span id="reg_cover_status" class="muted" style="font-size:13px">Landscape · JPG, PNG or WebP · max 5 MB</span>
+          </div>
+          <p class="hint cover-tip">Best size: <b>1500 × 500 px</b> (3 wide to 1 high), JPG, PNG or WebP, up to 5 MB. Keep your logo and text near the middle so nothing is cut off on phones.</p>
+        </div>
+        <div class="field full" style="margin-bottom:20px">
+          <span class="flabel">${ico("grid")}Gallery images <span class="muted" style="font-weight:400">(up to 6, optional)</span></span>
+          <div id="reg_gal_thumbs" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center"></div>
+          <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+            <label for="reg_gal_file" class="btn btn-sm btn-ghost" style="cursor:pointer;display:inline-flex;gap:6px;align-items:center">${ico("file")} Add image</label>
+            <input id="reg_gal_file" type="file" accept="image/*" multiple style="display:none">
+            <span id="reg_gal_status" class="muted" style="font-size:13px">JPG, PNG or WebP · max 5 MB each · pick several at once</span>
           </div>
         </div>
         <div class="site-prefill" id="sitePrefill" style="display:none"></div>
@@ -202,6 +224,47 @@ export function viewRegister(app) {
         const url = URL.createObjectURL(file);
         $("#reg_img_preview").innerHTML = `<img src="${url}" style="width:100%;height:100%;object-fit:cover">`;
         $("#reg_img_status").textContent = file.name;
+      };
+    }
+    const covFile = $("#reg_cover_file");
+    if (covFile) {
+      const clearCover = () => {
+        _coverFile = null; covFile.value = "";
+        $("#reg_cover_preview").innerHTML = `<div style="text-align:center">${ico("image")}<div style="font-size:13px;margin-top:4px">No cover image</div></div>`;
+        $("#reg_cover_status").textContent = "Landscape · JPG, PNG or WebP · max 5 MB";
+        $("#reg_cover_rm").hidden = true;
+      };
+      covFile.onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (!/^image\//.test(file.type)) { toast("Not an image", "Please choose a JPG, PNG or WebP image.", false); e.target.value = ""; return; }
+        if (file.size > 5 * 1024 * 1024) { toast("File too large", "Maximum image size is 5 MB.", false); e.target.value = ""; return; }
+        _coverFile = file;
+        $("#reg_cover_preview").innerHTML = `<img src="${URL.createObjectURL(file)}" alt="">`;
+        $("#reg_cover_status").textContent = file.name;
+        $("#reg_cover_rm").hidden = false;
+      };
+      $("#reg_cover_rm").onclick = clearCover;
+    }
+    const galFile = $("#reg_gal_file");
+    if (galFile) {
+      const paintGal = () => {
+        $("#reg_gal_thumbs").innerHTML = _galFiles.map((g, i) => `<div class="gal-th"><img src="${g.url}" alt=""><button type="button" data-gi="${i}" class="gal-rm rm-x" style="top:3px;right:3px;width:20px;height:20px" aria-label="Remove image">×</button></div>`).join("");
+        $$("#reg_gal_thumbs .gal-rm").forEach((b) => { b.onclick = () => { _galFiles.splice(Number(b.dataset.gi), 1); paintGal(); }; });
+        $("#reg_gal_status").textContent = _galFiles.length ? `${_galFiles.length} / 6 images` : "JPG, PNG or WebP · max 5 MB each · pick several at once";
+      };
+      galFile.onchange = (e) => {
+        const picked = Array.from(e.target.files || []);
+        e.target.value = "";
+        const room = 6 - _galFiles.length;
+        if (!picked.length) return;
+        if (room <= 0) { toast("Gallery full", "Maximum 6 images allowed.", false); return; }
+        let files = picked.filter((f) => /^image\//.test(f.type));
+        if (files.length < picked.length) toast("Some files skipped", "Only image files can be added.", false);
+        if (files.some((f) => f.size > 5 * 1024 * 1024)) { toast("File too large", "Images over 5 MB were skipped.", false); files = files.filter((f) => f.size <= 5 * 1024 * 1024); }
+        if (files.length > room) { toast("Gallery limit", `Only ${room} more image${room === 1 ? "" : "s"} fit. The first ${room} will be added.`, false); files = files.slice(0, room); }
+        files.forEach((f) => _galFiles.push({ file: f, url: URL.createObjectURL(f) }));
+        paintGal();
       };
     }
   };
@@ -408,15 +471,22 @@ export function viewRegister(app) {
     });
     if (result.ok) {
       state.USER = result.user;
-      if (_imageFile) {
-        btn.textContent = "Uploading image…";
-        _imageUrl = await uploadImage(_imageFile);
-        if (_imageUrl) {
+      if (_imageFile || _coverFile || _galFiles.length) {
+        btn.textContent = "Uploading images…";
+        const patch = {};
+        if (_imageFile) { _imageUrl = await uploadImage(_imageFile); if (_imageUrl) patch.image_url = _imageUrl; }
+        if (_coverFile) { const u = await uploadImage(_coverFile); if (u) patch.cover_url = u; }
+        if (_galFiles.length) {
+          const urls = [];
+          for (const g of _galFiles) { const u = await uploadImage(g.file); if (u) urls.push(u); }
+          if (urls.length) patch.gallery = urls;
+        }
+        if (Object.keys(patch).length) {
           try {
             const { default: APIRequest } = await import('../../utils/APIRequest.js');
             const { default: ConfigAPIURL } = await import('../../config/ConfigAPIURL.js');
-            await APIRequest.request("PUT", ConfigAPIURL.myListing, JSON.stringify({ image_url: _imageUrl }));
-            if (state.USER) state.USER.image_url = _imageUrl;
+            await APIRequest.request("PUT", ConfigAPIURL.myListing, JSON.stringify(patch));
+            if (state.USER) Object.assign(state.USER, patch);
           } catch {}
         }
       }

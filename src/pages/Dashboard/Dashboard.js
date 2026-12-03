@@ -225,11 +225,17 @@ export async function viewDashboard(app) {
     mq.status === "pending" ? `<div class="mreq pending" role="status"><span class="mi">${ico("shield")}</span><div><b>Your ${esc(mqTier.t)} request is pending admin approval</b><p>You are listed as ${esc(tier.t)} until the chamber approves it. You will get a notification here as soon as there is a decision.</p></div></div>`
     : mq.status === "rejected" && mq.decided_at && daysSince(mq.decided_at) < 14 ? `<div class="mreq rejected" role="status"><span class="mi">${ico("x")}</span><div><b>Your ${esc(mqTier.t)} request was not approved</b><p>${mq.reject_reason ? `Reason: ${esc(mq.reject_reason)}. ` : ""}You stay on ${esc(tier.t)}. You can <button class="linkish" onclick="go('#/edit')">request again</button> or <button class="linkish" onclick="go('#/contact')">contact the chamber</button>.</p></div></div>`
     : mq.status === "approved" && mq.decided_at && daysSince(mq.decided_at) < 7 ? `<div class="mreq approved" role="status"><span class="mi">${ico("check")}</span><div><b>You are now a ${esc(mqTier.t)}</b><p>An admin approved your membership. The badge is live on your listing.</p></div></div>` : "";
+  let adminSeen = true;
+  try { adminSeen = localStorage.getItem("wta_admin_welcome_" + (user._id || user.id || "")) === "1"; } catch {}
+  const adminWelcomeHTML = LocalStorage.isAdmin() && !adminSeen
+    ? `<div class="mreq approved" role="status"><span class="mi">${ico("shield")}</span><div><b>You are now an admin of the platform</b><p>You can manage members, membership requests, news, listings and messages from the Admin console. <button class="linkish" onclick="localStorage.setItem('wta_admin_welcome_${esc(String(user._id || user.id || ""))}','1');go('#/admin')">Open Admin console</button> &middot; <button class="linkish" onclick="localStorage.setItem('wta_admin_welcome_${esc(String(user._id || user.id || ""))}','1');this.closest('.mreq').remove()">Dismiss</button></p></div></div>`
+    : "";
   app.innerHTML = `
   <section><div class="wrap">
     <span class="kicker">${esc(user.company_name || user.name || "Dashboard")}</span>
     <h1 class="page-h">Welcome, ${esc((user.contact_person || user.person || user.company_name || user.name || "there").split(" ")[0])}.</h1>
     <p class="page-sub">${esc(cname)}${cname ? ", " : ""}${esc(tier.t)}${mq.status === "pending" && mqTier ? ` <span class="tag" style="margin-left:6px">${esc(mqTier.t)} pending</span>` : ""}</p>
+    ${adminWelcomeHTML}
     ${mreqHTML}
     <div class="kpi-row">
       <div class="kpi"><span class="ki">${ico("sparkle")}</span><div><div class="n">${potential}</div><div class="l">Potential matches</div></div></div>

@@ -64,7 +64,7 @@ export async function clearAllClientData() {
 
 /**
  * End the session: wipe client data, leave a one-shot notice for the login page, and go to login.
- * @param {"expired"|"invalid"} [reason] controls the message shown
+ * @param {"expired"|"invalid"|"role_changed"} [reason] controls the message shown
  * @returns {Promise<void>}
  */
 export async function expireSession(reason = "expired") {
@@ -81,6 +81,7 @@ export function takeSessionNotice() {
   let r = null;
   try { r = sessionStorage.getItem(NOTICE_KEY); sessionStorage.removeItem(NOTICE_KEY); } catch {}
   if (!r) return null;
+  if (r === "role_changed") return "An admin changed your access on the platform. Please log in again to continue.";
   return r === "expired" ? "Your session has expired. Please log in again." : "Please log in again.";
 }
 

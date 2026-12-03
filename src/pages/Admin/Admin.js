@@ -1,5 +1,6 @@
 ﻿/* eslint-disable */
 import { decorateForm, validateField, validators, FIELD_KIND } from '../../utils/fields.js';
+import { FEATURES } from "../../config/features.js";
 import { toast } from '../../components/Toasts/toast.js';
 import { FORM_KINDS } from '../../constant/forms.js';
 import { $, $$, esc, fmtDate, ico } from '../../utils/helpers.js';
@@ -110,8 +111,8 @@ export function viewAdmin(app){
       <button class="fbtn adm-tab" data-s="submissions" aria-pressed="${state.ADMIN.section==='submissions'||!state.ADMIN.section}" onclick="admSection('submissions')">${ico("grid")} Overview</button>
       <button class="fbtn adm-tab" data-s="requests" aria-pressed="${state.ADMIN.section==='requests'}" onclick="admSection('requests')">${ico("shield")} Membership requests<span class="tab-n" id="admReqN" hidden></span></button>
       <button class="fbtn adm-tab" data-s="news" aria-pressed="${state.ADMIN.section==='news'}" onclick="admSection('news')">${ico("news")} News</button>
-      <button class="fbtn adm-tab" data-s="adrequests" aria-pressed="${state.ADMIN.section==='adrequests'}" onclick="admSection('adrequests')">${ico("mega")} Ad Requests</button>
-      <button class="fbtn adm-tab" data-s="adproducts" aria-pressed="${state.ADMIN.section==='adproducts'}" onclick="admSection('adproducts')">${ico("star")} Ad Products</button>
+      ${FEATURES.ads?`<button class="fbtn adm-tab" data-s="adrequests" aria-pressed="${state.ADMIN.section==='adrequests'}" onclick="admSection('adrequests')">${ico("mega")} Ad Requests</button>`:""}
+      ${FEATURES.ads?`<button class="fbtn adm-tab" data-s="adproducts" aria-pressed="${state.ADMIN.section==='adproducts'}" onclick="admSection('adproducts')">${ico("star")} Ad Products</button>`:""}
       <button class="fbtn adm-tab" data-s="content" aria-pressed="${state.ADMIN.section==='content'}" onclick="admSection('content')">${ico("grid")} Content</button>
       <button class="fbtn adm-tab" data-s="deals" aria-pressed="${state.ADMIN.section==='deals'}" onclick="admSection('deals')">${ico("briefcase")} Deals</button>
       <button class="fbtn adm-tab" data-s="funding" aria-pressed="${state.ADMIN.section==='funding'}" onclick="admSection('funding')">${ico("rocket")} Funding</button>
@@ -144,6 +145,7 @@ function updateAdmToolbar(s){
  * @param {string} s value
  */
 export function admSection(s){
+  if(!FEATURES.ads && (s==='adproducts'||s==='adrequests')) s='submissions';
   state.ADMIN.section = s;
   updateAdmToolbar(s);
   { const bar=$("#admReqBar"), n=$("#admReqN"); if(bar) bar.hidden = s==="requests" || !n || n.hidden; }
@@ -1474,8 +1476,18 @@ function renderAdminUsers() {
   $$(".adm-user-role").forEach(sel => {
     sel.onchange = async () => {
       const id = sel.dataset.id;
-      const ok = await _svc.updateUserRole(id, sel.value);
-      if (ok) { const u = _admUsers.find(x => (x._id || x.id) === id); if (u) u.role = sel.value; }
+      const u0 = _admUsers.find(x => (x._id || x.id) === id);
+      const prev = (u0 && u0.role) || "member";
+      const next = sel.value;
+      if (next === prev) return;
+      const who = (u0 && (u0.full_name || u0.email)) || "this user";
+      const makeAdmin = next === "admin";
+      const sure = await confirmBox(makeAdmin
+        ? { title: `Make ${who} an admin?`, message: "An admin can approve or reject membership requests, edit or remove members and listings, publish news, read contact messages and change other users' roles. They will be signed out now and must log in again to get admin access.", confirmText: "Yes, make admin" }
+        : { title: `Remove admin access from ${who}?`, message: "They will lose access to the Admin console and become a normal member. They will be signed out now and must log in again.", confirmText: "Yes, remove admin" });
+      if (!sure) { sel.value = prev; return; }
+      const ok = await _svc.updateUserRole(id, next);
+      if (ok) { if (u0) u0.role = next; } else { sel.value = prev; }
     };
   });
 }
@@ -1542,7 +1554,7 @@ export async function paintAdminActivity() {
     const d = await _svc.getUserActivity(_admActUser, {});
     if (state.ADMIN.section !== 'activity') return;
     if (!d) { _admActUser = null; return paintAdminActivity(); }
-    const u = d.user || {}, name = u.company || u.name || u.email || "Member";
+    const u = d.user || {}, name = u.company || u.name || u.email || "Deleted user";
     _admDet = { d, name, u, items: [...(d.members || []).map(x => ({ ...x, t: "Directory" })), ...(d.funding || []).map(x => ({ ...x, t: "Funding" }))].sort((a, b) => b.at - a.at), pg: { v: 0, s: 0 } };
     const stat = (n, l) => `<div class="am-stat"><b>${n}</b><span>${l}</span></div>`;
     body.innerHTML = `
@@ -1571,7 +1583,7 @@ export async function paintAdminActivity() {
       </div>
       <div class="ov-bar"><div class="muted" style="font-size:12.5px"><b>Tracking</b> = the member agreed to have their clicks and page views recorded. Searches are always shown.</div><div class="ov-find"><span class="si">${ico("search")}</span><input id="adm_act_q" placeholder="Search email, name or company…" value="${esc(_admActQ)}" aria-label="Search activity"></div></div>
       ${r.users.length ? `<div class="atbl-wrap ov-wrap" data-server-paged><table class="atbl ov-tbl"><thead><tr><th>Member</th><th>Directory</th><th>Funding</th><th>Searches</th><th>Last active</th><th>Tracking</th><th></th></tr></thead><tbody>${r.users.map(u => `<tr onclick="admActOpen('${esc(u.user_id)}')" style="cursor:pointer">
-          <td><div class="ov-user"><span class="ov-av">${esc(ini(u.company || u.name || u.email))}</span><div><b>${esc(u.company || u.name || u.email)}</b><div class="muted" style="font-size:12.5px">${esc(u.email)}</div></div></div></td>
+          <td><div class="ov-user"><span class="ov-av">${esc(ini(u.company || u.name || u.email || "Deleted user"))}</span><div><b>${(u.company || u.name || u.email) ? esc(u.company || u.name || u.email) : `<span class="muted">Deleted user</span>`}</b><div class="muted" style="font-size:12.5px">${esc(u.email || "")}</div></div></div></td>
           <td>${u.members || 0}</td><td>${u.funding || 0}</td><td>${u.searches || 0}</td>
           <td class="muted" style="font-size:12.5px;white-space:nowrap">${u.last_at ? esc(ago(u.last_at)) : "—"}</td>
           <td>${track(u.consent)}</td><td style="text-align:right"><button class="ov-fbtn" onclick="admActOpen('${esc(u.user_id)}')">${ico("eye")}View</button></td></tr>`).join("")}</tbody></table></div>`
@@ -1643,11 +1655,11 @@ function renderAdminSubscribers() {
   body.innerHTML = `
     <div class="ov-card">
       <div class="ov-head">
-        <div><h2>Subscribers</h2><p class="muted">People who signed up for news alerts or the monthly newsletter.</p></div>
+        <div><h2>Subscribers</h2><p class="muted">${FEATURES.newsletter?"People who signed up for news alerts or the monthly newsletter.":"People who signed up for news alerts."}</p></div>
         <div class="ov-tools"><span class="ov-total"><b>${list.length}</b> of ${_admSubs.length}</span><button class="icon-btn" onclick="admSubsRefresh()" aria-label="Refresh" title="Refresh">${ico("refresh")}</button></div>
       </div>
       <div class="ov-bar">
-        <div class="ov-pills">${pill("", "All", _admSubs.length)}${pill("alerts", "News alerts", alerts)}${pill("newsletter", "Newsletter", newsletter)}</div>
+        <div class="ov-pills">${pill("", "All", _admSubs.length)}${pill("alerts", "News alerts", alerts)}${FEATURES.newsletter?pill("newsletter", "Newsletter", newsletter):""}</div>
         <div class="ov-find"><span class="si">${ico("search")}</span><input id="adm_subs_q" placeholder="Search email…" value="${esc(_admSubsQ)}" aria-label="Search subscribers"></div>
       </div>
       ${list.length ? `<div class="atbl-wrap ov-wrap"><table class="atbl ov-tbl"><thead><tr><th>Email</th><th>Subscribed to</th><th>Topics</th><th>Signed up</th><th></th></tr></thead><tbody>

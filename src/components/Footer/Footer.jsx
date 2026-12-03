@@ -1,3 +1,5 @@
+import { FEATURES } from '../../config/features.js';
+
 export default function Footer() {
   return (
     <footer>
@@ -25,6 +27,7 @@ export default function Footer() {
             <a href="#/contact">Contact</a>
             <a href="#/admin">Admin console</a>
           </div>
+          {FEATURES.newsletter && (
           <form className="foot-form" onSubmit={(e) => window.subFooter(e)}>
             <h4>Monthly briefing</h4>
             <div className="foot-sub">
@@ -33,6 +36,7 @@ export default function Footer() {
               <button className="btn btn-primary btn-sm" type="submit">Subscribe</button>
             </div>
           </form>
+          )}
         </div>
         <div className="disc">
           <span>Demonstration prototype built by Digitner Tech Solutions. The member network, news and funding listings are sample data and do not represent real chamber members. Photos: Unsplash.</span>
